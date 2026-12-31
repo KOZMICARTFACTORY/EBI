@@ -1,0 +1,790 @@
+{
+const $ = s => document.querySelector(s), DAY = 864e5;
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const fr = n => String(+(+n).toFixed(2)).replace('.', ',');
+const midnight = t => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); };
+const since = t => Math.round((midnight(Date.now()) - midnight(t)) / DAY);
+const iso = t => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const local = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d, 12).getTime(); };
+const nice = t => new Date(t).toLocaleDateString('fr-FR', {weekday: 'short', day: 'numeric', month: 'short'});
+const ago = t => { const n = since(t); return n <= 0 ? "aujourd'hui" : n === 1 ? 'hier' : `il y a ${n} jours`; };
+
+/* ---------- repères ---------- good = zone idéale, ok = acceptable */
+const P = {
+  nh4: {n: 'Ammonium', s: 'NH₄', u: 'mg/L', good: [0, .05], ok: [0, .1], pick: [0, .05, .1, .2, .5, 1, 3], max: 10, why: "Premier déchet produit dans la cuve. Toxique pour les crevettes, il doit retomber à 0."},
+  no2: {n: 'Nitrites', s: 'NO₂', u: 'mg/L', good: [0, .01], ok: [0, .05], pick: [0, .01, .05, .1, .2, .5, 1, 2], max: 10, why: "Ils montent puis redescendent pendant le cyclage. Mortels pour les crevettes : attends 0."},
+  no3: {n: 'Nitrates', s: 'NO₃', u: 'mg/L', good: [0, 20], ok: [0, 40], pick: [0, 1, 5, 10, 20, 30, 40, 60], max: 250, why: "Le produit final, bien moins toxique. Les plantes en mangent, les changements d'eau évacuent le reste."},
+  ph: {n: 'pH', s: 'pH', u: '', good: [6.5, 7.8], ok: [6, 8], pick: [6, 6.4, 6.6, 6.8, 7, 7.2, 7.4, 7.6, 8], min: 3, max: 10, why: "Acide ou basique. La stabilité compte plus que le chiffre exact. Ton sol l'acidifie un peu."},
+  gh: {n: 'Dureté GH', s: 'GH', u: '°d', good: [6, 10], ok: [4, 15], pick: [3, 4, 5, 6, 7, 8, 10, 12, 15], max: 40, why: "Calcium et magnésium : ce qui permet aux crevettes de fabriquer leur nouvelle carapace."},
+  kh: {n: 'Dureté KH', s: 'KH', u: '°d', good: [2, 8], ok: [1, 12], pick: [0, 1, 2, 3, 4, 5, 6, 8, 10], max: 40, why: "Le bouclier du pH. Trop bas, le pH peut chuter d'un coup."},
+  temp: {n: 'Température', s: 'Temp.', u: '°C', good: [20, 25], ok: [18, 26], pick: [21, 22, 23, 23.5, 24, 24.5, 25, 26], min: 5, max: 40, why: "Ton chauffage est réglé sur 24 °C. Le plus important : peu de variations."}
+};
+const level = (k, v) => { const p = P[k]; return v >= p.good[0] && v <= p.good[1] ? 'ok' : v >= p.ok[0] && v <= p.ok[1] ? 'mid' : 'bad'; };
+const tone = (k, v) => { const l = level(k, v); return l === 'bad' && !cfg.shrimps && (k === 'nh4' || k === 'no2') ? 'mid' : l; };
+const verdict = (k, v) => {
+  const l = level(k, v); if (l === 'ok') return 'Idéal';
+  if ((k === 'nh4' || k === 'no2') && !cfg.shrimps) return 'Normal en cyclage';
+  return l === 'mid' ? 'À surveiller' : v < P[k].ok[0] ? 'Trop bas' : 'Trop haut';
+};
+
+/* ---------- données ---------- une fiche par mesure, dans la base de la page, avec copie sur l'appareil */
+const DEF = {start: '2026-12-30', liters: 8.5, on: 14, hours: 6, shrimps: 0, plant: 'inconnue', heat: 24, sound: true, look: 'peint', sky: 'heure', quests: {}, place: 'salon', cats: true, names: ['Moon', 'Naya', 'Marley'], pets: 0};
+const K = window.Kit, SFX = K.sound;
+const LS = {get: (k, d) => { try { return JSON.parse(localStorage.getItem('mue.' + k)) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem('mue.' + k, JSON.stringify(v)); } catch {} }};
+let seen = false; // la configuration enregistrée a été lue au moins une fois
+let cfg = {...DEF, ...LS.get('cfg', {})}, log = LS.get('log', []), pend = LS.get('pend', {}), db = null, link = 'wait';
+let tab = 'cuve', param = 'no2', explore = false, armed = null;
+const keep = () => { LS.set('cfg', cfg); LS.set('log', log); LS.set('pend', pend); };
+let flushing = false;
+async function flush() {
+  if (!db || flushing) return; flushing = true;
+  try {
+    for (const id of Object.keys(pend)) {
+      if (id === 'config' && !seen) continue;
+      const mark = pend[id], ref = id === 'config' ? db.doc('meta/config') : db.doc('log/' + id);
+      if (mark.del) await ref.delete(); else await ref.set(id === 'config' ? {...cfg} : {...log.find(e => e.id === id)});
+      if (pend[id] === mark) delete pend[id];
+    }
+    link = 'ok';
+  } catch { link = 'off'; }
+  flushing = false; LS.set('pend', pend); if (link === 'ok' && Object.keys(pend).some(k => k !== 'config' || seen)) flush(); else foot();
+}
+function save(e) { log = [...log.filter(x => x.id !== e.id), e].sort((a, b) => b.t - a.t); pend[e.id] = {n: Date.now()}; keep(); draw(); flush(); }
+function drop(id) { const x = log.find(e => e.id === id); if (x?.asset && assets) assets.delete(x.asset).catch(() => {}); log = log.filter(x => x.id !== id); pend[id] = {del: true}; keep(); draw(); flush(); }
+const LOOKS = [['peint', 'Peinture'], ['estampe', 'Estampe'], ['tampon', 'Tampon'], ['aquarelle', 'Aquarelle'], ['argentique', 'Argentique'], ['pixel', 'Pixels'], ['camescope', 'Caméscope'], ['64', '64 bits']];
+function setCfg(o) { cfg = {...cfg, ...o}; pend.config = {n: Date.now()}; keep(); draw(); flush(); }
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+async function connect() {
+  try { db = await window.claude?.use?.('db') || null; } catch { db = null; }
+  if (!db) { link = 'off'; seen = true; foot(); draw(); return; }
+  const fail = () => { link = 'off'; foot(); };
+  db.collection('log').onSnapshot(s => {
+    if (s.metadata?.fromCache && !s.docs.length) return;
+    const got = s.docs.map(d => ({...d.data(), id: d.id})).filter(e => e.t && e.kind && !pend[e.id]);
+    log = [...got, ...log.filter(e => pend[e.id] && !pend[e.id].del)].sort((a, b) => b.t - a.t); link = 'ok'; keep(); draw();
+  }, fail);
+  db.doc('meta/config').onSnapshot(s => {
+    if (!s.exists && s.metadata?.fromCache) return;
+    const d = s.exists ? s.data() : {}, first = !seen; seen = true;
+    if (!pend.config) cfg = {...DEF, ...d}; else if (first) cfg = {...DEF, ...d, ...cfg, quests: {...d.quests, ...cfg.quests}};
+    keep(); draw(); if (first) flush();
+  }, fail);
+  db.doc('meta/weather').onSnapshot(s => { if (s.exists) { sky = s.data(); draw(); } }, () => {});
+  flush();
+}
+addEventListener('ebi:meteo', e => { sky = e.detail; draw(); }); // version web : météo en direct
+
+/* ---------- lecture de la situation ---------- */
+const day = () => Math.max(1, since(local(cfg.start)) + 1);
+const tests = () => log.filter(e => e.kind === 'test');
+const series = k => tests().filter(e => e.v?.[k] != null).map(e => ({t: e.t, v: e.v[k]}));
+const lastV = k => series(k)[0] || null;
+const waterLast = () => log.find(e => e.kind === 'eau');
+/* entretien : dernier geste, délai en jours. Changer l'eau remet aussi le niveau à jour. */
+const CARE = [
+  {k: 'niveau', n: 'Eau évaporée', every: 3, by: ['niveau', 'eau'], b: 'Complété'},
+  {k: 'eau', n: "Changement d'eau", every: 7, by: ['eau'], b: 'Changer'},
+  {k: 'filtre', n: 'Rinçage de la mousse', every: 30, by: ['filtre'], b: 'Rincée'}
+];
+const care = k => { const c = CARE.find(x => x.k === k), l = log.find(e => c.by.includes(e.kind)), d = Math.max(0, since(l ? l.t : local(cfg.start))); return {last: l, days: d, left: c.every - d}; };
+const zeroHeld = k => { const s = series(k); if (!s.length || since(s[0].t) > 7) return false; for (const x of s) { if (level(k, x.v) !== 'ok') return false; if (s[0].t - x.t >= 1.9 * DAY) return true; } return false; };
+const conds = () => {
+  const hard = ['ph', 'gh', 'kh'].map(k => [k, lastV(k)]), miss = hard.filter(([, x]) => !x || since(x.t) > 10).map(([k]) => P[k].s), out = hard.filter(([k, x]) => x && level(k, x.v) === 'bad').map(([k]) => P[k].s);
+  const z = k => { const l = lastV(k); return zeroHeld(k) ? 'confirmé' : !l ? 'à tester' : since(l.t) > 7 ? 'à retester' : level(k, l.v) === 'ok' ? 'à confirmer dans 2 jours' : `${fr(l.v)} mg/L`; };
+  return [
+    {ok: day() > 21, n: 'Au moins 3 semaines', d: day() > 21 ? 'fait' : `jour ${day()} sur 21`},
+    {ok: zeroHeld('nh4'), n: 'NH₄ à zéro, deux fois', d: z('nh4')},
+    {ok: zeroHeld('no2'), n: 'NO₂ à zéro, deux fois', d: z('no2')},
+    {ok: !miss.length && !out.length, n: 'pH, GH et KH corrects', d: miss.length ? `à tester : ${miss.join(', ')}` : out.length ? `à corriger : ${out.join(', ')}` : 'fait'}
+  ];
+};
+const lit = () => { const d = new Date(), h = d.getHours() + d.getMinutes() / 60, x = (h - cfg.on + 24) % 24; return x < cfg.hours; };
+function today() {
+  const tr = trip(); if (tr?.on && !(cfg.shrimps && poison())) return {s: 'ok', h: 'Bonnes vacances !', p: `Je ne te dérange pas. Retour ${day2(tr.b)}.`, a: 'vacances'};
+  if (tr?.back && since(tests()[0]?.t || 0) > 0) return {s: 'late', h: 'Bon retour !', p: "Complète le niveau, regarde si tout coule, puis teste l'eau.", a: 'test'};
+  const nh = lastV('nh4'), no = lastV('no2'), t = tests()[0], stocked = cfg.shrimps > 0, w = waterLast(), wd = w ? since(w.t) : since(local(cfg.start)), td = t ? since(t.t) : 999;
+  const toxic = [nh, no].some((x, i) => x && level(i ? 'no2' : 'nh4', x.v) === 'bad');
+  if (stocked && toxic) {
+    const last = Math.max(nh?.t || 0, no?.t || 0);
+    if (w && w.t > last) return {s: 'bad', h: "Reteste l'eau", p: "Tu as changé de l'eau depuis le mauvais test. Vérifie NH₄ et NO₂ maintenant.", a: 'test'};
+    return {s: 'bad', h: "Change 2 à 3 L d'eau", p: "L'eau est toxique pour tes crevettes. Arrête aussi de nourrir, puis reteste demain.", a: 'eau'};
+  }
+  if (!t) return {s: 'unknown', h: 'Fais ton premier test', p: "Teste surtout NH₄ et NO₂. Je t'explique chaque valeur, et la crevette attend dans sa bulle.", a: 'test'};
+  const small = care('niveau').left <= 0 ? {s: stocked ? 'ok' : 'cycle', h: "Vérifie le niveau d'eau", p: "Si l'eau descend sous la grille, la pompe se retrouve à sec. Complète, de préférence avec de l'eau osmosée.", a: 'niveau'}
+    : care('filtre').left <= 0 ? {s: stocked ? 'ok' : 'cycle', h: 'Rince la mousse', p: "Presse-la dans l'eau retirée de la cuve, jamais sous le robinet. Ne touche pas aux billes le même jour.", a: 'filtre'} : null;
+  if (!stocked) {
+    const c = conds();
+    if (c.every(x => x.ok)) return {s: 'ok', h: 'Ta cuve est prête', p: "Toutes les conditions sont réunies. Tu peux accueillir tes crevettes.", a: 'crevettes'};
+    if (td >= 3) return {s: 'late', h: "Teste l'eau", p: `Dernier test ${ago(t.t)}. En cyclage, un test tous les 2 ou 3 jours suffit.`, a: 'test'};
+    if (wd >= 7) return {s: 'cycle', h: 'Change 2 L d\'eau', p: `C'est l'entretien de la semaine (${w ? 'dernier ' + ago(w.t) : 'aucun noté pour le moment'}).`, a: 'eau'};
+    if (small) return small;
+    return {s: 'cycle', h: "Rien à faire", p: `Les bactéries s'installent. Prochain test ${3 - td === 1 ? 'demain' : `dans ${3 - td} jours`}, et surtout pas de crevettes.`, a: 'test'};
+  }
+  if (td >= 7) return {s: 'late', h: "Teste l'eau", p: `Dernier test ${ago(t.t)}. Une fois par semaine suffit maintenant.`, a: 'test'};
+  if (wd >= 7) return {s: 'late', h: "Change 1 à 2 L d'eau", p: `Dernier changement ${w ? ago(w.t) : 'non noté'}. Verse doucement, à la même température.`, a: 'eau'};
+  if (small) return small;
+  if (mealState().d >= 3) return {s: 'ok', h: 'Un petit creux', p: "Aucun repas noté depuis 3 jours ou plus. Une toute petite portion, finie en 2 heures.", a: 'repas'};
+  return {s: 'ok', h: 'Tout va bien', p: "Rien à faire aujourd'hui. Regarde-les vivre.", a: 'test'};
+}
+
+/* ---------- repas, équipe, quêtes, notifications ---------- */
+const meals = () => log.filter(e => e.kind === 'repas');
+const mealState = () => { const m = meals(), d = m[0] ? since(m[0].t) : 999, w = m.filter(e => since(e.t) < 7).length; return {d, w, much: d < 1 || w >= 3}; };
+const poison = () => ['nh4', 'no2'].some(k => { const l = lastV(k); return l && level(k, l.v) === 'bad'; });
+const team = () => log.filter(e => e.kind === 'crev').sort((a, b) => a.t - b.t);
+const babies = () => log.filter(e => e.kind === 'naissance' && since(e.t) <= 70).reduce((a, e) => a + (+e.n || 0), 0);
+const COLORS = {rouge: '#f0392b', orange: '#ff8a1f', jaune: '#ffd21f', vert: '#37b24d', bleu: '#2f6bff', noir: '#3a4156', blanc: '#f7fbff', chocolat: '#96532f'};
+const tint = c => COLORS[c] || COLORS.rouge;
+const has = k => log.some(e => e.kind === k);
+const QUESTS = [
+  {id: 'palmier', pic: 'goutte', jp: '初測定', fr: 'PREMIER TEST', n: 'Première goutte', d: 'Note ton premier test', w: 'un palmier', ok: () => tests().length > 0},
+  {id: 'canard', pic: 'vague', jp: '換水', fr: 'EAU NEUVE', n: 'Eau neuve', d: "Fais ton premier changement d'eau", w: 'un cygne géant', ok: () => has('eau')},
+  {id: 'parasol', pic: 'photo', jp: '写真', fr: 'PHOTO', n: 'Souriez', d: 'Ajoute une première photo', w: 'un parasol', ok: () => has('photo')},
+  {id: 'moulin', pic: 'fiole', jp: '五回', fr: 'CINQ TESTS', n: 'Laborantin', d: 'Note 5 tests', w: 'un moulin', ok: () => tests().length >= 5},
+  {id: 'voilier', pic: 'voile', jp: '三十日', fr: '30 JOURS', n: 'Au long cours', d: 'Garde ta cuve 30 jours, avec 8 tests', w: 'un voilier', ok: () => day() >= 30 && tests().length >= 8},
+  {id: 'lanternes', pic: 'zero', jp: '水質良好', fr: 'ZÉRO NITRITE', n: 'Zéro nitrite', d: 'NO₂ à zéro, deux fois de suite, après 3 semaines', w: 'des lanternes', ok: () => day() > 21 && zeroHeld('no2')},
+  {id: 'torii', pic: 'torii', jp: '合格', fr: 'FEU VERT', n: 'Feu vert', d: 'Remplis les 4 conditions du cyclage', w: 'un portail torii', ok: () => conds().every(c => c.ok)},
+  {id: 'cerisier', pic: 'ebi', jp: '海老', fr: 'BIENVENUE', n: "Bienvenue à bord", d: 'Accueille tes crevettes', w: 'un cerisier', ok: () => cfg.shrimps > 0},
+  {id: 'montgolfiere', pic: 'mue', jp: '脱皮', fr: 'PREMIÈRE MUE', n: 'Nouvelle peau', d: 'Trouve une mue', w: 'une montgolfière', ok: () => has('mue')},
+  {id: 'telephone', pic: 'combine', jp: '電話', fr: 'ALLÔ ALLÔ', secret: 1, n: 'Allô, la mer ?', d: 'Décroche le vieux téléphone', h: 'Quelque chose de très ancien peut encore sonner.', ok: () => cfg.eggs?.telephone},
+  {id: 'tele', pic: 'ecran', jp: '番組', fr: 'CANAL EBI', secret: 1, n: 'Canal Ebi', d: 'Allume la télé', h: 'Il y a un programme spécial crevettes, quelque part.', ok: () => cfg.eggs?.tele},
+  {id: 'tableau', pic: 'cadre', jp: '絵画', fr: 'VERNISSAGE', secret: 1, n: 'Vernissage', d: 'Regarde les tableaux de près', h: 'Un peintre a caché quelqu\'un dans son jardin.', ok: () => cfg.eggs?.tableau},
+  {id: 'enceinte', pic: 'note', jp: '音楽', fr: 'CÔTÉ B', secret: 1, n: 'Côté B', d: "Lance la musique sur l'enceinte", h: 'Le grand meuble noir a encore de la voix.', ok: () => cfg.eggs?.enceinte},
+  {id: 'appareil', pic: 'eclair', jp: '撮影', fr: 'CLIC CLAC', secret: 1, n: 'Clic clac', d: "Déclenche l'appareil photo ancien", h: 'Souris, deux objectifs te regardent.', ok: () => cfg.eggs?.appareil},
+  {id: 'maneki', pic: 'piece', jp: '招福', fr: 'PORTE-BONHEUR', secret: 1, n: 'Porte-bonheur', d: 'Touche 5 fois le chat doré', h: 'Il te salue depuis le haut de la bibliothèque. Insiste.', ok: () => cfg.eggs?.maneki},
+  {id: 'disco', pic: 'boule', jp: '踊り', fr: 'DISCO', secret: 1, n: 'Fièvre du soir', d: 'Fais clignoter le lampadaire', h: 'Une lampe, des doigts rapides, et la fête commence.', ok: () => cfg.eggs?.disco},
+  {id: 'folie', pic: 'patte', jp: '暴走', fr: "QUART D'HEURE", secret: 1, n: "Le quart d'heure de folie", d: "Caresse un chat une fois de trop", h: 'Un chat aime les caresses. Jusqu\'à un certain point.', ok: () => cfg.eggs?.folie},
+  {id: 'oups', pic: 'chute', jp: '落下', fr: 'OUPS', secret: 1, n: 'Oups', d: 'Surprends un chat en flagrant délit', h: 'Il faut être là au bon moment, quand un chat saute à gauche de la cuve.', ok: () => cfg.eggs?.oups},
+  {id: 'noel', pic: 'sapin', jp: '聖夜', fr: 'JOYEUX NOËL', secret: 1, n: 'Sous le sapin', d: 'Ouvre Ebi dans le salon pendant les fêtes', ok: () => { const d = new Date(); return cfg.place === 'salon' && d.getMonth() === 11; }},
+  {id: 'an', pic: 'fete', jp: '新年', fr: 'BONNE ANNÉE', secret: 1, n: 'Nouvel an', d: "Ouvre Ebi un 1er janvier", ok: () => { const d = new Date(); return d.getMonth() === 0 && d.getDate() === 1; }},
+  {id: 'nuit', pic: 'lune', jp: '深夜', fr: 'NOCTAMBULE', secret: 1, n: 'Noctambule', d: 'Ouvre Ebi entre minuit et 5 h', ok: () => new Date().getHours() < 5},
+  {id: 'trio', pic: 'patte', jp: '猫', fr: 'TROIS CHATS', secret: 1, n: 'Ami des chats', d: 'Caresse les trois chats', ok: () => [0, 1, 2].every(i => cfg.petted?.[i])},
+  {id: 'arc', pic: 'bebe', jp: '誕生', fr: 'NAISSANCE', n: 'Petits points', d: 'Note une naissance', w: 'un arc dans le ciel', ok: () => has('naissance')}
+];
+/* collections à niveaux : bronze, argent, or */
+const LV = [['Bronze', '#a4552a', 0], ['Argent', '#5f7891', 1], ['Or', '#b07a10', 3]];
+const kinds = k => log.filter(e => e.kind === k).length;
+const pure = () => { let n = 0; for (const x of series('no2')) { if (level('no2', x.v) !== 'ok') break; n++; } return n; };
+const weeks = () => { const w = new Set(tests().map(e => Math.floor(since(e.t) / 7))); let n = 0, i = w.has(0) ? 0 : 1; while (w.has(i)) { n++; i++; } return n; };
+const FAM = [
+  {id: 'labo', n: 'Laborantin', pic: 'fiole', jp: '測定', u: 'tests notés', g: [10, 30, 80], v: () => tests().length},
+  {id: 'rythme', n: 'Régulier', pic: 'jours', jp: '毎週', u: 'semaines de suite avec un test', g: [4, 12, 26], v: weeks},
+  {id: 'pur', n: 'Eau pure', pic: 'pur', jp: '純水', u: 'tests NO₂ à zéro de suite', g: [4, 10, 25], v: pure},
+  {id: 'porteur', n: "Porteur d'eau", pic: 'vague', jp: '換水', u: "changements d'eau", g: [4, 12, 40], v: () => kinds('eau')},
+  {id: 'ras', n: 'À ras bord', pic: 'niveau', jp: '水位', u: 'niveaux complétés', g: [10, 30, 90], v: () => kinds('niveau')},
+  {id: 'filtre', n: 'Filtre net', pic: 'mousse', jp: '掃除', u: 'mousses rincées', g: [2, 6, 12], v: () => kinds('filtre')},
+  {id: 'photo', n: 'Reporter', pic: 'photo', jp: '写真', u: 'photos', g: [4, 12, 40], v: () => kinds('photo')},
+  {id: 'plume', n: 'Carnettiste', pic: 'plume', jp: '日記', u: 'notes écrites', g: [3, 10, 30], v: () => kinds('note')},
+  {id: 'ancien', n: 'Longue vie', pic: 'voile', jp: '長寿', u: 'jours de cuve', g: [60, 180, 365], v: () => day()},
+  {id: 'nounou', n: 'Nounou', pic: 'bol', jp: '給餌', u: 'repas donnés', g: [10, 50, 150], v: () => kinds('repas')},
+  {id: 'mues', n: 'Collection de mues', pic: 'mue', jp: '脱皮', u: 'mues trouvées', g: [5, 20, 50], v: () => kinds('mue')},
+  {id: 'famille', n: 'Grande famille', pic: 'bebe', jp: '家族', u: 'naissances', g: [2, 5, 10], v: () => kinds('naissance')},
+  {id: 'fouine', n: 'Fouineur', pic: 'ebi', jp: '秘密', u: 'secrets trouvés', g: [3, 7, 13], v: () => QUESTS.filter(q => q.secret && cfg.quests?.[q.id]).length},
+  {id: 'chats', n: 'Ronron', pic: 'patte', jp: '猫', u: 'caresses', g: [10, 50, 200], v: () => cfg.pets || 0}
+];
+const short = t => { const d = new Date(t); return `${d.getDate()} · ${d.getMonth() + 1} · ${d.getFullYear()}`; };
+const inked = q => K.stamp({...q, i: QUESTS.indexOf(q), date: short(cfg.quests?.[q.id] || Date.now())});
+const metal = (f, l) => K.stamp({pic: f.pic, jp: f.jp, fr: f.n.toUpperCase(), ink: LV[l][1], edge: LV[l][2], i: l, date: `${LV[l][0].toUpperCase()} · ${short(cfg.tiers?.[f.id]?.[l] || Date.now())}`});
+function party(got) { // got : [{n, svg, w}]
+  if (dlg.open || $('#splash')) { toast(got.length > 1 ? `${got.length} nouveaux tampons dans ton carnet !` : `Nouveau tampon : ${got[0].n}`, 4200); SFX.quest(); return; }
+  const l = got.slice(0, 4), w = got.filter(x => x.w);
+  open(`<h2>${got.length > 1 ? `${got.length} tampons !` : 'Nouveau tampon !'}</h2><div class="${l.length > 1 ? 'multi' : ''}">${l.map(x => `<div class="bigst hit">${x.svg}</div>`).join('')}</div><p style="text-align:center">${got.length > 1 ? (w.length ? "De nouveaux décors apparaissent sur l'îlot." : 'Ils sont dans ton carnet.') : `<b>${got[0].n}</b>${got[0].w ? `<br>Tu gagnes ${got[0].w} sur l'îlot.` : ''}`}</p><div class="foot"><button type="button" class="gel" data-do="quetes">Voir mon carnet</button></div>`);
+  SFX.stamp(); setTimeout(SFX.quest, 650); try { Scene3D.cheer(); } catch {}
+}
+function showStamp(id) {
+  const q = QUESTS.find(x => x.id === id), on = cfg.quests?.[id]; if (!q) return;
+  open(`<h2>${q.secret && !on ? 'Tampon secret' : q.n}</h2>${on ? `<div class="bigst">${inked(q)}</div><p style="text-align:center">${q.d}.${q.w ? `<br>Tu as gagné ${q.w}.` : ''}</p>` : q.secret ? `<p>${q.h || 'Reviens à un moment particulier.'}</p>` : `<p>${q.d}.</p><p class="muted" style="margin-top:8px">À gagner : ce tampon et ${q.w} sur l'îlot.</p>`}`);
+}
+function showFam(id) {
+  const f = FAM.find(x => x.id === id), t = cfg.tiers?.[id] || [], v = f.v();
+  open(`<h2>${f.n}</h2><p>${v} ${f.u}.</p><div class="tri">${LV.map((l, i) => `<div>${t[i] ? metal(f, i) : `<span class="no">${f.g[i]}</span>`}<b style="color:${l[1]}">${l[0]}</b><small>${t[i] ? ago(t[i]) : `à ${f.g[i]}`}</small></div>`).join('')}</div>`);
+}
+function checkQuests() {
+  if (!seen || link === 'wait') return; const now = Date.now(), got = QUESTS.filter(q => !cfg.quests?.[q.id] && q.ok()), up = [], tiers = {...cfg.tiers};
+  for (const f of FAM) { const v = f.v(), t = [...(tiers[f.id] || [])]; let n = t.length; while (n < 3 && v >= f.g[n]) { t.push(now); up.push([f, n]); n++; } if (t.length) tiers[f.id] = t; }
+  if (!got.length && !up.length) return;
+  cfg = {...cfg, tiers, quests: {...cfg.quests, ...Object.fromEntries(got.map(q => [q.id, now]))}}; pend.config = {n: now}; keep(); flush();
+  setTimeout(() => party([...got.map(q => ({n: q.n, svg: inked(q), w: q.w})), ...up.map(([f, l]) => ({n: `${f.n}, ${LV[l][0].toLowerCase()}`, svg: metal(f, l)}))]), $('#splash') ? 4200 : got.some(q => q.h) ? 3400 : 900);
+}
+function todos() {
+  const tr = trip(); if (tr?.on) return [];
+  const o = tr && tr.left > 0 && tr.left <= 3 ? [{n: 'Prépare ton départ', p: `C'est ${tr.left === 1 ? 'demain' : `dans ${tr.left} jours`}.`, k: 'vacances'}] : [], t = tests()[0], every = cfg.shrimps ? 7 : 3, td = t ? since(t.t) : since(local(cfg.start)) + every;
+  if (cfg.shrimps && poison()) o.push({n: 'Eau dangereuse', p: "Change 2 à 3 L d'eau maintenant.", k: 'eau', bad: 1});
+  if (td >= every) o.push({n: "Teste l'eau", p: t ? `Dernier test ${ago(t.t)}.` : 'Aucun test pour le moment.', k: 'test'});
+  for (const c of CARE) { const r = care(c.k); if (r.left <= 0) o.push({n: c.n, p: r.last ? `Dernière fois ${ago(r.last.t)}.` : `Prévu tous les ${c.every} jours.`, k: c.k}); }
+  if (cfg.shrimps && mealState().d >= 3 && !poison()) o.push({n: 'Petit repas', p: "Rien de noté depuis 3 jours ou plus.", k: 'repas'});
+  const ph = shots()[0]; if (assets && since(ph ? ph.t : local(cfg.start)) >= 7) o.push({n: 'Photo de la semaine', p: 'Toujours du même endroit.', k: 'photo'});
+  return o;
+}
+
+/* ---------- affichage ---------- */
+const ACT = {souci: 'Un problème ?', vacances: 'Voir la fiche', test: 'Noter un test', eau: "Changer l'eau", crevettes: 'Accueillir', niveau: "J'ai complété", filtre: 'Mousse rincée', repas: 'Nourrir', photo: 'Photo', ask: 'Demander à Ebi', quetes: 'Mes tampons'};
+const PIC = {souci: 'alerte', vacances: 'livre', test: 'fiole', eau: 'seau', crevettes: 'crevette', niveau: 'goutte', filtre: 'mousse', repas: 'repas', photo: 'photo', ask: 'bulle', quetes: 'cuve'};
+// petite ligne d'état sous chaque case
+const hint = k => { const cap = s => s[0].toUpperCase() + s.slice(1), of = e => e ? cap(ago(e.t)) : 'Pas encore fait'; if (k === 'ask') return 'Pose ta question'; if (k === 'souci') return 'Trouver la cause'; if (k === 'test') return of(tests()[0]); if (k === 'photo') return of(shots()[0]); if (k === 'vacances') return 'Avant de partir'; if (k === 'crevettes') return 'Pas à pas'; if (k === 'quetes') return 'Ta collection'; return CARE.some(c => c.k === k) ? of(care(k).last) : of(log.find(e => e.kind === k)); };
+// Ebi parle à l'ouverture, page par page, puis se tait une fois lue
+let spoken = '', pages = [], pg = 0, greet = false, met = false;
+function hello() {
+  const d = new Date(), h = d.getHours(), w = wxNow(), a = today(), md = `${d.getMonth() + 1}-${d.getDate()}`, late = h >= 18 || h < 5;
+  const hi = md === '1-1' ? 'Bonne année !' : md === '12-31' && h >= 18 ? 'Bon réveillon !' : md === '12-25' ? 'Joyeux Noël !' : late ? 'Bonsoir !' : 'Bonjour !';
+  const one = {s: '', h: hi, p: `${w ? `${late ? 'Ce soir' : "Aujourd'hui"} : ${WX[w.c] || w.c}, de ${Math.round(w.lo)} à ${Math.round(w.hi)}\u00a0°C. ` : ''}C'est le jour ${day()} de ta cuve.`};
+  const more = todos().filter(t => t.k !== a.a && !t.bad), rest = more.length ? [{s: '', h: more.length > 1 ? `Et aussi, ${more.length} choses` : 'Et aussi', p: more.slice(0, 3).map(t => t.n).join(', ') + '.'}] : [];
+  return a.s === 'bad' ? [a, one, ...rest] : [one, a, ...rest];
+}
+function ebi(list, isHello) { pages = list; pg = 0; greet = !!isHello; $('#say').classList.remove('shut'); page(); insets(); }
+function page() { const a = pages[pg], n = pages.length; $('#box').dataset.t = a.s; $('#live').textContent = `${a.h}. ${a.p}`; $('#pg').textContent = n > 1 ? `${pg + 1} / ${n}` : ''; $('#b-ok').textContent = pg < n - 1 ? 'Suite' : "C'est vu"; K.type($('#txt'), a.h, a.p); }
+function nextPage() { if (K.skip()) return; if (++pg < pages.length) { SFX.pick(); page(); insets(); return; } const f = $('#box').contains(document.activeElement); greet = false; SFX.pick(); $('#say').classList.add('shut'); insets(); if (f) $('#b-ebi').focus({preventScroll: true}); }
+function talk(a) {
+  if ($('#splash')) return; const line = a.h + '|' + a.p;
+  if (!met) { met = true; spoken = line; return ebi(hello(), true); }
+  if (greet) { spoken = line; const o = pages[pg], l = hello(); pages = l; pg = Math.min(pg, l.length - 1); if (o.h !== l[pg].h || o.p !== l[pg].p) page(); return; } // météo ou carnet arrivés entre-temps
+  if (line !== spoken) { spoken = line; ebi([a]); }
+}
+{ let left = 0; document.addEventListener('visibilitychange', () => { if (document.hidden) left = Date.now(); else if (met && left && Date.now() - left > 18e5) ebi(hello(), true); }); }
+function draw() {
+  checkQuests();
+  const a = today(), n = lastV('no2'), light = lit(), end = (cfg.on + cfg.hours) % 24;
+  const two = a.a === 'eau' ? 'test' : 'eau', opts = [a.a, two, 'ask', 'souci'];
+  const m = opts.map((k, i) => `<button class="px" data-do="${k}"${i ? '' : ' data-first'}><i>${K.icon(PIC[k])}</i><span>${ACT[k]}<small>${hint(k)}</small></span></button>`).join(''); if ($('#menu').dataset.m !== m) { $('#menu').innerHTML = m; $('#menu').dataset.m = m; }
+  talk(a);
+  const hud = (i, t, l) => `<span aria-label="${esc(l)}">${ico(i)}${esc(t)}</span>`;
+  $('#chips').innerHTML = hud('soleil', `Jour ${day()}`, `Jour ${day()}`) + hud('crevette', `${cfg.shrimps}`, `${cfg.shrimps} crevettes`) + hud('goutte', `NO2 ${n ? fr(n.v) : '?'}`, `Nitrites : ${n ? fr(n.v) : 'à tester'}`) + hud('lampe', light ? `→ ${end}h` : `${cfg.on}h`, light ? `Lampe allumée jusqu'à ${end} h` : `Lampe à ${cfg.on} h`);
+  const td = todos().length; $('#bell-n').hidden = !td; $('#bell-n').textContent = td; $('#b-bell').setAttribute('aria-label', `Notifications : ${td}`);
+  K.set({sound: cfg.sound, ambient: cfg.sound && tab === 'cuve'});
+  try { Scene3D.set({day: day(), status: a.s, light, shrimps: demo ? 8 : Math.min(cfg.shrimps, 24), babies: Math.min(babies(), 16), colors: team().map(e => tint(e.color)), decor: QUESTS.filter(q => cfg.quests?.[q.id]).map(q => q.id), look: cfg.look, place: cfg.place, cats: cfg.cats, sky: cfg.sky, wx: wxNow()?.c || '', plant: cfg.plant, drop: Math.min(3, care('niveau').days * .35)}); } catch {}
+  try { $('#b-view').setAttribute('aria-pressed', Scene3D.isWide()); } catch {}
+  panel(); insets();
+}
+const NICK = {Moon: 'Moonix', Naya: 'Nana', Marley: 'Poop'}, OLD = {'Le blanc': 'Moon', 'Le tigré': 'Naya', 'Le roux': 'Marley'};
+const catN = n => { const v = OLD[cfg.names[n]] || cfg.names[n]; return NICK[v] && Math.random() < .4 ? NICK[v] : v; }; // un surnom de temps en temps
+let aqua = false, demo = false;
+function aquaView(v) {
+  aqua = v; demo = false; $('#app').classList.toggle('aqua', v); $('#aqua').hidden = !v; const n = cfg.shrimps;
+  try { Scene3D.close(v); } catch {} SFX.pick(); if (explore) { explore = false; $('#b-explore').setAttribute('aria-pressed', false); }
+  if (v) { $('#aq-t').textContent = n ? 'Touche une crevette pour la suivre' : 'Pas encore de crevettes'; $('#aq-n').textContent = n ? 'Suivante' : 'Aperçu'; $('#aq-n').hidden = n === 1; insets(); $('#aq-x').focus({preventScroll: true}); } else { draw(); $('#b-aqua').focus({preventScroll: true}); }
+}
+const ico = i => K.icon(i);
+const bug = c => K.sprite(c);
+function insets() {
+  const home = tab === 'cuve' || innerWidth >= 900; $('#say').hidden = !home; $('#chips').hidden = !home; $('#pins').hidden = !explore;
+  if (aqua) { $('#pins').hidden = true; try { Scene3D.insets(78, 90, false); } catch {} return; }
+  const v = $('#view').getBoundingClientRect(), s = $('#say').getBoundingClientRect();
+  try { Scene3D.insets(home ? 126 : 78, home ? v.bottom - s.top : 26, home); } catch {}
+}
+function panel() {
+  const el = $('#panel'), wide = innerWidth >= 900, t = tab === 'cuve' && wide ? 'suivi' : tab; el.hidden = t === 'cuve'; if (el.hidden) return;
+  if (t === 'carnet') { const y = el.dataset.t === t ? el.scrollTop : 0; el.dataset.t = t; el.innerHTML = carnet(); el.scrollTop = y; return; }
+  if (t === 'guide') { if (el.dataset.t !== 'guide') { el.innerHTML = '<div id="tb"></div>' + guide(); el.scrollTop = 0; } $('#tb').innerHTML = toolbox(); el.dataset.t = t; return; }
+  const y = el.dataset.t === 'suivi' ? el.scrollTop : 0; el.dataset.t = t;
+  const c = conds(), ok = c.filter(x => x.ok).length, toxic = ['nh4', 'no2'].some(k => { const l = lastV(k); return l && level(k, l.v) === 'bad'; });
+  const feu = cfg.shrimps ? (toxic ? [100, 'Eau dangereuse', "Change 2 à 3 L d'eau maintenant.", 1] : [100, 'Cuve habitée', `${cfg.shrimps} crevettes. Garde NH₄ et NO₂ à zéro.`]) : ok === 4 ? [100, 'Feu vert', 'Tu peux accueillir tes crevettes.'] : ok === 3 && !toxic ? [75, 'Bientôt', 'Il manque une seule condition.'] : [ok * 25, 'Pas encore', `${ok} condition${ok > 1 ? 's' : ''} sur 4 remplie${ok > 1 ? 's' : ''}.`];
+  el.innerHTML = `<h2>${cfg.shrimps ? 'Suivi de la cuve' : 'Le cyclage'}</h2>
+  <div class="feu px"><i style="--p:${feu[0]}%${feu[3] ? ';--f:#c9382b' : ''}"></i><div><b class="n">${feu[1]}</b><p>${feu[2]}</p></div></div>
+  ${cfg.shrimps ? '' : `<ul class="cond px">${c.map(x => `<li><span class="tick ${x.ok ? 'on' : ''}">${x.ok ? '✓' : ''}</span><span>${x.n}</span><em>${x.d}</em></li>`).join('')}</ul>${ok === 4 ? '<div class="foot"><button class="gel green" data-do="crevettes">Accueillir mes crevettes</button></div>' : ''}`}
+  <h3>Entretien</h3><ul class="cond px">${CARE.map(c => { const r = care(c.k), late = r.left <= 0; return `<li><span>${c.n}<small class="${late ? 'v-mid' : 'muted'}">${late ? 'À faire' : `Dans ${r.left} jour${r.left > 1 ? 's' : ''}`}${r.last ? `, dernier ${ago(r.last.t)}` : ''}</small></span><button class="gel ${late ? 'green' : 'pale'}" data-do="${c.k}">${c.b}</button></li>`; }).join('')}</ul>
+  <h3>Dernières mesures</h3>
+  <div class="vals">${Object.entries(P).map(([k, p]) => { const l = lastV(k); return `<button class="px" data-param="${k}" aria-pressed="${k === param}"><small>${p.n}</small><b class="n">${l ? fr(l.v) : '?'}</b><span class="st ${l ? 'v-' + tone(k, l.v) : 'muted'}">${l ? verdict(k, l.v) : 'à tester'}</span></button>`; }).join('')}</div>
+  <div class="lcd px" id="lcd"></div><p class="muted" style="margin-top:12px">${P[param].why}</p>
+  <h3>Photos</h3>${photos()}
+  <h3>Journal</h3><div class="acts"><button class="gel green" data-do="test">Test</button><button class="gel" data-do="eau">Eau</button><button class="gel pale" data-do="note">Note</button></div>
+  ${diary().length ? `<ul class="log px">${diary().slice(0, 60).map(entry).join('')}</ul><div class="foot"><button class="gel pale" data-do="copy">Copier mes mesures</button></div>` : '<p class="muted" style="margin-top:12px">Rien de noté pour le moment. Ton premier test apparaîtra ici.</p>'}
+  <p class="muted" id="link" style="margin-top:16px"></p>`;
+  el.scrollTop = y; chart(); foot();
+}
+function foot() { const e = $('#link'); if (e) e.textContent = link === 'ok' ? 'Tes données sont sauvegardées et te suivent sur tes appareils.' : link === 'wait' ? 'Connexion à ta sauvegarde…' : window.EBI_WEB ? 'Tes données restent sur cet appareil. La sauvegarde en ligne arrive bientôt.' : 'Sauvegarde en ligne indisponible : les données restent sur cet appareil pour le moment.'; }
+const label = e => e.kind === 'test' ? Object.entries(e.v || {}).filter(([k]) => P[k]).map(([k, v]) => `${P[k].s} ${fr(v)}`).join(' · ') : e.kind === 'eau' ? `Eau changée : ${fr(e.l)} L, ${fr(e.ml)} ml d'AquaSafe` : e.kind === 'niveau' ? 'Eau évaporée complétée' : e.kind === 'filtre' ? 'Mousse du filtre rincée' : e.kind === 'photo' ? 'Photo de la cuve' : e.kind === 'repas' ? 'Repas donné' : e.kind === 'mue' ? `Mue trouvée${name(e.who)}` : e.kind === 'naissance' ? `Naissance : environ ${+e.n || 0} bébés` : e.kind === 'perte' ? `Une crevette perdue${e.nom ? ' : ' + e.nom : ''}` : e.text;
+const name = id => { const c = log.find(x => x.id === id); return c ? ' : ' + c.name : ''; };
+const diary = () => log.filter(e => e.kind !== 'crev');
+const entry = e => `<li><div><time>${nice(e.t)}</time>${esc(label(e))}</div><button class="x" data-del="${esc(e.id)}">${armed === e.id ? 'Confirmer' : 'Effacer'}</button></li>`;
+/* la courbe, dessinée point par point sur un petit écran */
+function chart() {
+  const s = $('#lcd'); if (!s) return; const p = P[param], d = series(param).reverse().slice(-40), C = 46, R = 17;
+  const hi = Math.max(p.good[1] * 1.5, .1, ...d.map(x => x.v * 1.1)), lo = p.min != null || param === 'gh' ? Math.min(p.good[0] * .85, ...d.map(x => x.v * .95)) : 0;
+  const row = v => Math.round((R - 1) * (1 - Math.min(1, Math.max(0, (v - lo) / (hi - lo))))), t0 = d[0]?.t, t1 = d[d.length - 1]?.t, col = t => t1 === t0 ? C / 2 | 0 : 1 + Math.round((C - 3) * (t - t0) / (t1 - t0));
+  const g = row(Math.min(p.good[1], hi)), b = row(p.good[0]), lit = new Set(), big = new Set();
+  d.forEach((e, i) => { const x = col(e.t), y = row(e.v); big.add(x + ',' + y); if (i) { const q = d[i - 1], x0 = col(q.t), y0 = row(q.v), n = Math.max(Math.abs(x - x0), Math.abs(y - y0), 1); for (let k = 0; k <= n; k++) lit.add(Math.round(x0 + (x - x0) * k / n) + ',' + Math.round(y0 + (y - y0) * k / n)); } });
+  const P4 = {off: '', ok: '', on: '', pt: ''}; for (let y = 0; y < R; y++) for (let x = 0; x < C; x++) { const k = x + ',' + y, w = big.has(k) ? 'pt' : lit.has(k) ? 'on' : y >= g && y <= b ? 'ok' : 'off', q = w === 'pt' ? .56 : w === 'on' ? .42 : .3; P4[w] += `M${(x + .6 - q).toFixed(2)} ${y + .6}a${q} ${q} 0 1 0 ${q * 2} 0a${q} ${q} 0 1 0 ${-q * 2} 0`; }
+  const l = d[d.length - 1];
+  s.innerHTML = `<p>${p.n}${l ? ` : ${fr(l.v)} ${p.u}` : ''}</p><svg id="chart" viewBox="0 0 ${C + .2} ${R + .2}" role="img" aria-label="Évolution de ${p.n}, ${d.length} mesures"><path d="${P4.off}" fill="#34528f"/><path d="${P4.ok}" fill="#6fb0dd"/><path d="${P4.on}" fill="#f0e6cd"/><path d="${P4.pt}" fill="#fff"/></svg><div>${d.length ? `<span>${nice(t0)}</span><span>${fr(+lo.toPrecision(2))} à ${fr(+hi.toPrecision(2))}</span><span>${d.length > 1 ? nice(t1) : ''}</span>` : '<span>Pas encore de mesure</span>'}</div><div style="color:#8fc3e6">Points clairs : la zone idéale</div>`;
+}
+
+/* ---------- carnet ---------- */
+function carnet() {
+  const t = team(), b = babies(), m = mealState(), done = QUESTS.filter(q => cfg.quests?.[q.id]).length, free = Math.max(0, cfg.shrimps - t.length);
+  return `<h2>Carnet</h2><p>${cfg.shrimps ? `${cfg.shrimps} crevette${cfg.shrimps > 1 ? 's' : ''}${b ? ` et environ ${b} bébés` : ''}.` : "Ton équipe arrivera après le cyclage. En attendant, tu peux déjà gagner des tampons."}</p>
+  ${cfg.shrimps ? `<h3>Repas</h3><div class="feu px" style="margin-top:0"><i style="--p:${Math.min(100, m.w * 34)}%"></i><div style="flex:1"><b class="n">${m.d > 90 ? 'Aucun repas noté' : `Nourries ${ago(meals()[0].t)}`}</b><p>${m.w} repas en 7 jours, 2 ou 3 suffisent.</p></div></div><button class="gel green" data-do="repas">Noter un repas</button>
+  <h3>Événements</h3><div class="acts"><button class="gel" data-do="mue">Mue trouvée</button><button class="gel" data-do="naissance">Naissance</button><button class="gel pale" data-do="perte">Perte</button></div>` : ''}
+  <h3>L'équipe</h3><div class="team">${t.map(e => { const mu = log.filter(x => x.kind === 'mue' && x.who === e.id).length; return `<button class="px" data-crev="${esc(e.id)}">${bug(tint(e.color))}<span><b>${esc(e.name)}</b><small>${since(e.t) < 1 ? "Arrivée aujourd'hui" : `Là depuis ${since(e.t)} j`}<br>${mu} mue${mu > 1 ? 's' : ''}</small></span></button>`; }).join('')}<button class="px void" data-do="${cfg.shrimps ? 'fiche' : 'crevettes'}">${bug('#cdbf9e')}<span><b>${cfg.shrimps ? 'Nouvelle fiche' : '???'}</b><small>${cfg.shrimps ? (free ? `${free} sans nom` : 'Ajouter') : 'Après le cyclage'}</small></span></button></div>
+  ${[['Tampons', QUESTS.filter(q => !q.secret)], ['Secrets', QUESTS.filter(q => q.secret)]].map(([t, l], i) => `<h3 ${i ? '' : 'id="q"'}>${t} : ${l.filter(q => cfg.quests?.[q.id]).length} sur ${l.length}</h3>${i ? '<p class="muted" style="margin-bottom:12px">Fouille le salon, et reviens à des heures étranges. Touche un « ? » pour un indice.</p>' : ''}<div class="book px">${l.map(q => cfg.quests?.[q.id] ? `<button data-stamp="${q.id}">${inked(q)}</button>` : `<button class="no" data-stamp="${q.id}">${q.secret ? '?' : q.n}</button>`).join('')}</div>`).join('')}
+  <h3>Niveaux : ${FAM.reduce((a, f) => a + (cfg.tiers?.[f.id]?.length || 0), 0)} sur ${FAM.length * 3}</h3><p class="muted" style="margin-bottom:12px">Bronze, argent, or : ces tampons montent en niveau avec le temps.</p>
+  <div class="lvls px">${FAM.map(f => { const t = cfg.tiers?.[f.id] || [], v = f.v(), l = t.length, goal = f.g[Math.min(l, 2)], base = l && l < 3 ? f.g[l - 1] : 0; return `<button data-fam="${f.id}"><span class="mini">${l ? metal(f, l - 1) : '<span class="no"></span>'}</span><span><b>${f.n}</b><small>${l === 3 ? `${v} ${f.u}` : `${v} sur ${goal} ${f.u}`}</small><i class="lv" style="--w:${l === 3 ? 100 : Math.max(3, Math.min(100, (v - base) / (goal - base) * 100))}%;--c:${LV[Math.min(l, 2)][1]}"></i></span></button>`; }).join('')}</div>`;
+}
+
+/* ---------- photos ---------- une par semaine, réduites avant l'envoi */
+let assets = null, busy = false, before = null, cut = 50;
+const blob = e => '/_blob/' + encodeURIComponent(e.asset), shots = () => log.filter(e => e.kind === 'photo' && e.asset);
+function photos() {
+  const s = shots(), add = assets ? `<button class="gel green" id="b-photo" ${busy ? 'disabled' : ''}>${busy ? 'Envoi…' : 'Ajouter une photo'}</button>` : `<p class="muted">${window.EBI_WEB ? 'Les photos arriveront avec la sauvegarde en ligne.' : 'Les photos sont indisponibles pour le moment. Rouvre Ebi avec une connexion.'}</p>`;
+  if (!s.length) return `<p class="muted" style="margin-bottom:10px">Une photo par semaine, toujours du même endroit, et tu verras tes plantes avancer.</p>${add}`;
+  const a = s.find(e => e.id === before) || s[s.length - 1], z = s[0];
+  const n = since(z.t), d = midnight(z.t) - midnight(a.t);
+  return (a !== z ? `<div class="cmp" style="--x:${cut}%"><img src="${blob(z)}" alt="Après, ${nice(z.t)}"><img src="${blob(a)}" alt="Avant, ${nice(a.t)}"><i></i><span>${nice(a.t)}</span><span>${nice(z.t)}</span><input type="range" id="r-cmp" min="0" max="100" value="${cut}" aria-label="Glisser entre avant et après"></div><p class="muted" style="margin:6px 0 10px">Glisse sur l'image : ${Math.round(d / DAY)} jour${Math.round(d / DAY) > 1 ? 's' : ''} d'écart.</p>` : '')
+    + `<div class="strip">${s.map(e => `<button data-photo="${esc(e.id)}" aria-label="Photo du ${nice(e.t)}"><img src="${blob(e)}" alt="" loading="lazy"><small>Jour ${Math.max(1, Math.round((midnight(e.t) - midnight(local(cfg.start))) / DAY) + 1)}</small></button>`).join('')}</div>${s.length > 1 ? '<button class="gel" data-do="film" style="margin-bottom:8px">Voir le film</button>' : ''}${n >= 7 ? '<p class="muted" style="margin:8px 0">Ta dernière photo a plus d\'une semaine.</p>' : ''}${add}`;
+}
+async function shrink(file) {
+  const url = URL.createObjectURL(file), im = new Image();
+  try {
+    await new Promise((ok, no) => { im.onload = ok; im.onerror = no; im.src = url; });
+    const k = Math.min(1, 1400 / Math.max(im.naturalWidth, im.naturalHeight)), c = document.createElement('canvas');
+    c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+    return await new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error()), 'image/jpeg', .84));
+  } finally { URL.revokeObjectURL(url); }
+}
+$('#f-photo').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f || !assets || busy) return;
+  busy = true; panel(); let pic = null;
+  try { pic = await shrink(f); } catch { toast("Cette image ne s'ouvre pas, essaie une autre photo"); }
+  if (pic) try { const a = await assets.upload(pic); save({id: uid(), kind: 'photo', t: Date.now(), asset: a.id}); toast('Photo ajoutée'); } catch (err) { toast(err?.message || "La photo n'a pas pu être envoyée"); }
+  busy = false; panel();
+});
+$('#panel').addEventListener('input', e => { if (e.target.id === 'r-cmp') { cut = +e.target.value; e.target.parentElement.style.setProperty('--x', cut + '%'); } });
+function showPhoto(id) {
+  const e = shots().find(x => x.id === id); if (!e) return; const s = shots();
+  open(`<h2>${nice(e.t)}</h2><img src="${blob(e)}" alt="Photo de la cuve" style="display:block;width:100%;max-height:52vh;object-fit:contain;border-radius:16px;margin-top:12px">
+  <div class="foot">${s.length > 1 && e !== s[0] ? `<button type="button" class="gel green" data-before="${esc(id)}">Comparer</button>` : ''}<button type="button" class="gel pale" data-rmphoto="${esc(id)}">Supprimer</button></div>`);
+}
+async function connectSample() { try { sample = await window.claude?.use?.('sample') || null; } catch { sample = null; } if ($('#chat') && dlg.open && !chat.length) chatView(); }
+async function connectAssets() { try { assets = await window.claude?.use?.('assets') || null; } catch { assets = null; } panel(); }
+
+/* ---------- fenêtres ---------- */
+const dlg = $('#dlg'), form = $('#dform'); let draft = null;
+const open = html => { form.innerHTML = `<button class="gel pale close" value="x">Fermer</button>${html}`; if (!dlg.open) { dlg.showModal(); SFX.pick(); } dlg.scrollTop = 0; };
+const toast = (m, ms = 2600) => { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toast.k); toast.k = setTimeout(() => t.classList.remove('on'), ms); };
+const when = id => `<label class="f" for="${id}"><span>Autre jour ?</span><input type="date" id="${id}" max="${iso(Date.now())}" min="${cfg.start}"></label>`;
+const stamp = id => { const v = $('#' + id)?.value; return v && v !== iso(Date.now()) ? local(v) : Date.now(); };
+const DO = {
+  test() {
+    draft = {}; open(`<h2>Noter un test</h2><p class="muted">Touche ce que tu lis sur ton test. Laisse vide ce que tu n'as pas mesuré.</p><button type="button" class="gel" data-do="guide1" style="margin-top:12px">Guide-moi pas à pas</button>
+    ${Object.entries(P).map(([k, p]) => `<div class="p"><div class="t"><b>${p.n}${p.s !== p.n && !p.n.includes(p.s) && k !== 'temp' ? ' ' + p.s : ''}${p.u ? ` <span class="muted">${p.u}</span>` : ''}</b><span id="vd-${k}" class="muted"></span></div><div class="pick" data-k="${k}">${p.pick.map(v => `<button type="button" class="px" data-v="${v}" aria-pressed="false">${fr(v)}</button>`).join('')}<input id="in-${k}" inputmode="decimal" placeholder="Autre" aria-label="${p.n}, autre valeur" autocomplete="off"></div></div>`).join('')}
+    ${when('d-test')}<div class="foot"><button type="button" class="gel green" id="ok-test" disabled>Enregistrer</button></div>`);
+  },
+  eau() {
+    open(`<h2>Changer l'eau</h2><p class="muted">Pour tes ${fr(cfg.liters)} L d'eau réelle.</p><label for="r-eau">Quantité à changer</label><input type="range" id="r-eau" min="1" max="5" step=".5" value="2">
+    <div class="big"><div class="px"><b class="n" id="o-l"></b><span id="o-p"></span></div><div class="px"><b class="n" id="o-ml"></b>d'AquaSafe</div></div><p id="o-w" style="margin-bottom:12px" aria-live="polite"></p>
+    <ol style="padding-left:20px;margin:0"><li>Débranche la pompe et le chauffage : hors de l'eau, il peut casser.</li><li>Siphonne doucement, sans remuer le sol.</li><li>Prépare l'eau neuve à ${fr(cfg.heat)} °C avec l'AquaSafe.</li><li>Verse lentement, puis rebranche tout.</li></ol>
+    ${when('d-eau')}<div class="foot"><button type="button" class="gel green" id="ok-eau">C'est fait</button></div>`); eauUp();
+  },
+  photo() { if (dlg.open) dlg.close(); if (assets) $('#f-photo').click(); else toast('Photos indisponibles pour le moment'); },
+  quetes() { if (dlg.open) dlg.close(); go('carnet', () => $('#q')?.scrollIntoView()); },
+  repas() {
+    if (!cfg.shrimps) return open('<h2>Repas</h2><p>Pas encore de crevettes à nourrir. Pendant le cyclage, une toute petite pincée de nourriture tous les 2 ou 3 jours suffit aux bactéries.</p>');
+    const m = mealState(), no = poison();
+    if (!m.much && !no) return quick('repas', 'Bon appétit !');
+    open(`<h2>Attends un peu</h2><p class="warn">${no ? "NH₄ ou NO₂ n'est pas à zéro. Nourrir aggraverait la pollution : change plutôt de l'eau." : m.d < 1 ? "Tu les as déjà nourries aujourd'hui." : `Déjà ${m.w} repas en 7 jours. Elles broutent aussi le biofilm du bois et du sol.`}</p><div class="foot"><button type="button" class="gel pale" id="ok-repas">Noter quand même</button></div>`);
+  },
+  fiche(id) {
+    const e = team().find(x => x.id === id), pool = ['Mochi', 'Yuzu', 'Nori', 'Tofu', 'Sora', 'Miso', 'Ume', 'Kiko', 'Hana', 'Panko', 'Soba', 'Wasabi'].filter(n => !team().some(x => x.name === n));
+    draft = {id: e?.id, color: e?.color || 'rouge'};
+    open(`<h2>${e ? esc(e.name) : 'Nouvelle crevette'}</h2><div style="width:120px;margin:4px auto" id="pv">${bug(tint(draft.color))}</div><label class="f one" for="c-name"><span>Son nom</span><input id="c-name" maxlength="18" autocomplete="off" value="${esc(e ? e.name : pool[Math.random() * pool.length | 0] || '')}"></label>
+    <p style="margin-top:12px">Sa couleur</p><div class="swatch">${Object.entries(COLORS).map(([k, c]) => `<button type="button" data-color="${k}" style="background:${c}" aria-label="${k}" aria-pressed="${k === draft.color}"></button>`).join('')}</div>
+    <div class="foot"><button type="button" class="gel green" id="ok-fiche">Enregistrer</button></div>${e ? `<div class="foot"><button type="button" class="gel" id="mue-fiche">Elle a mué</button><button type="button" class="gel pale" id="rm-fiche">Effacer la fiche</button></div>` : ''}`);
+  },
+  mue() { const t = team(); if (!t.length) return quick('mue', 'Mue notée. Laisse-la dans la cuve !'); open(`<h2>Qui a mué ?</h2><p class="muted">Laisse la carapace dans la cuve : elles la mangent pour son calcium.</p><label class="f" for="m-who"><span>Crevette</span><select id="m-who"><option value="">Je ne sais pas</option>${t.map(e => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join('')}</select></label><div class="foot"><button type="button" class="gel green" id="ok-mue">Noter la mue</button></div>`); },
+  naissance() { open(`<h2>Des bébés !</h2><p>Ils sont minuscules, déjà formés comme les adultes. Ne siphonne pas près d'eux et garde bien la mousse bleue devant la grille.</p><label class="f" for="n-bb"><span>Combien, environ ?</span><input type="number" inputmode="numeric" id="n-bb" min="1" max="60" value="15"></label><div class="foot"><button type="button" class="gel green" id="ok-bb">Noter la naissance</button></div>`); },
+  perte() { open(`<h2>Une crevette en moins</h2><p>Ça arrive, même aux habitués. Retire-la vite, puis teste NH₄ et NO₂. Si plusieurs meurent en peu de temps, change 2 L d'eau.</p>${team().length ? `<label class="f" for="p-who"><span>Laquelle ?</span><select id="p-who"><option value="">Une sans nom</option>${team().map(e => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join('')}</select></label>` : ''}<div class="foot"><button type="button" class="gel" id="ok-perte">Noter</button><button type="button" class="gel green" data-do="test">Tester l'eau</button></div>`); },
+  cloche() {
+    const l = todos();
+    open(`<h2>À faire</h2>${l.length ? `<ul class="cond px" style="margin-top:12px">${l.map(x => `<li><span><b${x.bad ? ' class="v-bad"' : ''}>${x.n}</b><small class="muted">${x.p}</small></span><button type="button" class="gel ${x.bad ? 'red' : ''}" data-do="${x.k}">${{test: 'Tester', eau: 'Changer', niveau: 'Complété', filtre: 'Rincée', repas: 'Nourrir', photo: 'Photo', vacances: 'Voir'}[x.k]}</button></li>`).join('')}</ul>` : "<p>Rien en attente. Ebi t'appellera ici quand il y aura quelque chose à faire.</p>"}`);
+  },
+  ask() { chatView(); },
+  niveau() { quick('niveau', 'Niveau complété'); },
+  filtre() { quick('filtre', 'Rinçage noté'); },
+  note() { open(`<h2>Ajouter une note</h2><p class="muted">Une nouvelle feuille, une mue trouvée, une naissance…</p><label class="f" style="grid-template-columns:1fr" for="t-note"><span>Ta note</span><input id="t-note" maxlength="240" autocomplete="off"></label>${when('d-note')}<div class="foot"><button type="button" class="gel green" id="ok-note">Enregistrer</button></div>`); },
+  crevettes() {
+    const ok = conds().every(x => x.ok);
+    open(`<h2>Accueillir les crevettes</h2>${ok ? '' : `<p class="warn"><b>La cuve n'est pas prête.</b> Regarde les conditions dans Suivi avant d'en acheter.</p>`}
+    <ol style="padding-left:20px;margin:8px 0"><li>Éteins la lampe.</li><li>Pose le sachet fermé 15 minutes dans la cuve.</li><li>Verse crevettes et eau dans un petit récipient.</li><li>Ajoute l'eau de ta cuve au goutte-à-goutte, pendant 1 à 2 heures.</li><li>Transfère-les à l'épuisette, sans l'eau du magasin.</li><li>Ne nourris pas le premier jour.</li></ol>
+    <label class="f" for="n-crev"><span>Combien ?</span><input id="n-crev" type="number" inputmode="numeric" min="0" max="60" value="${cfg.shrimps || 8}"></label><div class="foot"><button type="button" class="gel pale" id="ok-crev">Déjà dedans</button><button type="button" class="gel green" data-do="jour">Pas à pas</button></div>`);
+  },
+  set() {
+    const hours = Array.from({length: 24}, (_, i) => `<option value="${i}" ${i === cfg.on ? 'selected' : ''}>${i} h</option>`).join('');
+    open(`<h2>Réglages</h2><p style="margin-top:8px">Décor</p><div class="place">${[['salon', 'Mon salon'], ['ilot', "L'îlot"]].map(([k, n]) => `<button type="button" class="gel ${cfg.place === k ? '' : 'pale'}" data-place="${k}" aria-pressed="${cfg.place === k}">${n}</button>`).join('')}</div><label class="f" for="s-start"><span>Mise en eau</span><input type="date" id="s-start" value="${esc(cfg.start)}" max="${iso(Date.now())}"></label>
+    <label class="f" for="s-on"><span>La lampe s'allume à</span><select id="s-on">${hours}</select></label>
+    <label class="f" for="s-hours"><span>Durée d'éclairage (h)</span><input type="number" id="s-hours" min="1" max="12" value="${+cfg.hours}"></label>
+    <label class="f" for="s-heat"><span>Chauffage réglé sur (°C)</span><input type="number" id="s-heat" min="18" max="28" step=".5" value="${+cfg.heat}"></label>
+    <label class="f" for="s-l"><span>Eau réelle (L)</span><input type="number" id="s-l" min="3" max="12" step=".5" value="${+cfg.liters}"></label>
+    <label class="f" for="s-plant"><span>Plante de fond</span><select id="s-plant">${[['inconnue', 'Je ne sais pas'], ['anubias', 'Anubias'], ['echinodorus', 'Echinodorus']].map(([v, n]) => `<option value="${v}" ${v === cfg.plant ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+    <label class="f" for="s-crev"><span>Crevettes dans la cuve</span><input type="number" id="s-crev" min="0" max="60" value="${+cfg.shrimps}"></label>
+    ${cfg.names.map(n => OLD[n] || n).map((n, i) => `<label class="f" for="s-c${i}"><span>${['Chat blanc et noir', 'Chat tigré', 'Chat roux'][i]}</span><input id="s-c${i}" maxlength="16" autocomplete="off" value="${esc(n)}"></label>`).join('')}
+    ${[['s-cats', 'Chats dans le décor', cfg.cats, [['1', 'Oui'], ['', 'Non']]], ['s-sound', 'Sons', cfg.sound, [['1', 'Activés'], ['', 'Coupés']]], ['s-sky', 'Ciel', cfg.sky, [['heure', "À l'heure réelle"], ['jour', 'Toujours le jour']]], ['s-look', 'Image', cfg.look, LOOKS]].map(([id, n, v, o]) => `<label class="f" for="${id}"><span>${n}</span><select id="${id}">${o.map(([k, t]) => `<option value="${k}" ${k === (v === true ? '1' : v || '') ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`).join('')}
+    <div class="foot"><button type="button" class="gel green" id="ok-set">Enregistrer</button></div>`);
+  },
+  async copy() {
+    const txt = `Ebi, jour ${day()}\n` + diary().map(e => `${iso(e.t)} : ${label(e)}`).join('\n');
+    try { await navigator.clipboard.writeText(txt); toast('Mesures copiées'); } catch { toast('Copie refusée par le navigateur'); }
+  }
+};
+async function copyTxt(t) { try { await navigator.clipboard.writeText(t); toast('Fiche copiée, colle-la dans un message', 3200); } catch { $('#sit')?.select(); toast('Sélectionne le texte et copie-le'); } }
+function quick(kind, m) { if (dlg.open) dlg.close(); save({id: uid(), kind, t: Date.now()}); toast(m); SFX.save(); try { Scene3D.cheer(); } catch {} }
+function eauUp() { const l = +$('#r-eau').value; $('#o-l').textContent = fr(l) + ' L'; $('#o-p').textContent = `soit ${Math.round(l / cfg.liters * 100)} % de l'eau`; $('#o-ml').textContent = fr(l / 2) + ' ml';
+  const w = $('#o-w'), much = l > 3; w.className = much ? 'warn' : 'muted';
+  w.textContent = much ? "C'est beaucoup d'un coup : température, pH et dureté risquent de varier brutalement. Reste plutôt à 2 ou 3 L." : cfg.shrimps ? "Jamais toute l'eau : 1 à 2 L par semaine suffisent, 2 à 3 L si NH₄ ou NO₂ remonte." : "Jamais toute l'eau : 2 L par semaine suffisent pendant le cyclage."; }
+function mark(k, v) {
+  if (v == null) delete draft[k]; else draft[k] = v;
+  form.querySelectorAll(`[data-k=${k}] button`).forEach(b => b.setAttribute('aria-pressed', v != null && +b.dataset.v === v));
+  const o = $('#vd-' + k); o.textContent = v == null ? '' : verdict(k, v); o.className = v == null ? '' : 'v-' + tone(k, v); $('#ok-test').disabled = !Object.keys(draft).length;
+}
+form.addEventListener('submit', e => { if (e.submitter?.value !== 'x') e.preventDefault(); });
+form.addEventListener('input', e => {
+  const i = e.target.id; if (i === 'r-eau') eauUp(); if (i === 'fr') return filmView.set(+e.target.value);
+  if (i === 'rv') { const s = e.target.value.trim().replace(',', '.'), v = Number(s), p = P[stepsOf(RUN)[RUN.i].k]; return runVal(s && v >= (p.min ?? 0) && v <= p.max ? v : null); }
+  if (i.startsWith('in-')) { const k = i.slice(3), s = e.target.value.trim().replace(',', '.'), v = Number(s), bad = s && !(v >= (P[k].min ?? 0) && v <= P[k].max); mark(k, s && !bad ? v : null); if (bad) { $('#vd-' + k).textContent = 'Valeur à vérifier'; $('#vd-' + k).className = 'v-bad'; } }
+});
+const num = (id, a, b, d) => { const v = parseFloat($(id).value); return Number.isFinite(v) ? Math.min(b, Math.max(a, v)) : d; };
+form.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.v) { const k = b.parentElement.dataset.k, v = +b.dataset.v; $('#in-' + k).value = ''; mark(k, draft[k] === v ? null : v); return; }
+  if (b.dataset.do) return DO[b.dataset.do]();
+  if (b.dataset.run) return runDo(b.dataset.run, b);
+  if (b.dataset.rv) { const v = +b.dataset.rv; $('#rv').value = ''; return runVal(RUN.v[stepsOf(RUN)[RUN.i].k] === v ? null : v); }
+  if (b.dataset.rq) { b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true'); SFX.blip(); $('#ok-guide').disabled = !form.querySelector('[data-rq][aria-pressed=true]'); return; }
+  if (b.id === 'ok-guide') { RUN = {m: 'test', q: [...form.querySelectorAll('[data-rq][aria-pressed=true]')].map(x => x.dataset.rq), i: 0, end: null, n: 0, v: {}}; keepRun(); return runView(); }
+  if (b.dataset.pb) return pbDo(b.dataset.pb);
+  if (b.dataset.film) return filmView.toggle();
+  if (b.dataset.trip === 'edit') { DO.vacances.edit = 1; return DO.vacances(); }
+  if (b.dataset.trip === 'off') { if (b.textContent !== 'Confirmer') { b.textContent = 'Confirmer'; return; } setCfg({trip: null}); dlg.close(); return toast('Vacances annulées'); }
+  if (b.dataset.trip === 'share') { const text = $('#sit').value; if (navigator.share) return void navigator.share({text}).catch(e => { if (e?.name !== 'AbortError') copyTxt(text); }); return void copyTxt(text); }
+  if (b.id === 'ok-trip') { const x = $('#v-a').value, y = $('#v-b').value; if (!x || !y || y <= x) return toast('Le retour doit être après le départ'); setCfg({trip: {a: x, b: y, cats: $('#v-c').value.trim()}}); return DO.vacances(); }
+  if (b.dataset.before) { before = b.dataset.before; dlg.close(); return panel(); }
+  if (b.dataset.rmphoto) { if (b.textContent !== 'Confirmer') { b.textContent = 'Confirmer'; return; } dlg.close(); drop(b.dataset.rmphoto); return toast('Photo supprimée'); }
+  if (b.dataset.color) { draft.color = b.dataset.color; form.querySelectorAll('[data-color]').forEach(x => x.setAttribute('aria-pressed', x === b)); $('#pv').innerHTML = bug(tint(draft.color)); return SFX.blip(); }
+  if (b.dataset.place) { const pl = b.dataset.place; dlg.close(); if (pl !== cfg.place) K.wipe(() => { setCfg({place: pl}); go('cuve'); }); return; }
+  if (b.dataset.ask) return ask(b.dataset.ask);
+  if (b.id === 'ok-ask') return ask($('#q-ask').value);
+  if (b.id === 'ok-claude') return askClaude($('#q-ask').value || [...chat].reverse().find(m => m.role === 'user')?.content);
+  if (b.id === 'rm-fiche' && b.textContent !== 'Confirmer') { b.textContent = 'Confirmer'; return; }
+  const done = m => { dlg.close(); toast(m); SFX.save(); try { Scene3D.cheer(); } catch {} };
+  if (b.id === 'ok-test') { const v = {...draft}; if (v.no2 != null) param = 'no2'; else param = Object.keys(v)[0]; save({id: uid(), kind: 'test', t: stamp('d-test'), v}); done('Test enregistré'); }
+  if (b.id === 'ok-eau') { const l = +$('#r-eau').value; save({id: uid(), kind: 'eau', t: stamp('d-eau'), l, ml: l / 2}); done("Changement d'eau noté"); }
+  if (b.id === 'ok-note') { const x = $('#t-note').value.trim(); if (!x) return $('#t-note').focus(); save({id: uid(), kind: 'note', t: stamp('d-note'), text: x}); done('Note ajoutée'); }
+  if (b.id === 'ok-crev') { const n = Math.round(num('#n-crev', 0, 60, 8)); setCfg({shrimps: n}); if (n) save({id: uid(), kind: 'note', t: Date.now(), text: `${n} crevettes dans la cuve`}); done('Bienvenue aux crevettes'); go('cuve'); }
+  if (b.id === 'ok-repas') quick('repas', 'Repas noté');
+  if (b.id === 'ok-mue') { save({id: uid(), kind: 'mue', t: Date.now(), who: $('#m-who').value}); done('Mue notée'); }
+  if (b.id === 'mue-fiche') { save({id: uid(), kind: 'mue', t: Date.now(), who: draft.id}); done('Mue notée'); }
+  if (b.id === 'ok-bb') { save({id: uid(), kind: 'naissance', t: Date.now(), n: Math.round(num('#n-bb', 1, 60, 15))}); done('Bienvenue aux bébés !'); }
+  if (b.id === 'ok-perte') { const id = $('#p-who')?.value, c = team().find(x => x.id === id); save({id: uid(), kind: 'perte', t: Date.now(), nom: c?.name || ''}); if (c) drop(c.id); setCfg({shrimps: Math.max(0, cfg.shrimps - 1)}); dlg.close(); toast("C'est noté. Pense à tester l'eau."); }
+  if (b.id === 'ok-fiche') { const n = $('#c-name').value.trim(); if (!n) return $('#c-name').focus(); const old = team().find(x => x.id === draft.id); save({...old, id: old?.id || uid(), kind: 'crev', t: old?.t || Date.now(), name: n, color: draft.color}); if (team().length > cfg.shrimps) setCfg({shrimps: team().length}); done(`${n} est dans le carnet`); }
+  if (b.id === 'rm-fiche') { drop(draft.id); dlg.close(); toast('Fiche effacée'); }
+  if (b.id === 'ok-set') { setCfg({start: $('#s-start').value || cfg.start, on: +$('#s-on').value, hours: num('#s-hours', 1, 12, 6), heat: num('#s-heat', 18, 28, 24), cats: !!$('#s-cats').value, names: cfg.names.map((n, i) => $('#s-c' + i).value.trim() || n), sound: !!$('#s-sound').value, look: $('#s-look').value, sky: $('#s-sky').value, liters: num('#s-l', 3, 12, 8.5), plant: $('#s-plant').value, shrimps: Math.round(num('#s-crev', 0, 60, cfg.shrimps))}); done('Réglages enregistrés'); }
+});
+dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
+
+/* ---------- modes pas à pas : tests guidés, jour des crevettes ---------- l'étape et le minuteur survivent à la fermeture */
+const FIOLES = {h: 'Prépare les deux fioles', p: "Rince-les plusieurs fois avec l'eau de la cuve. Mets ensuite 5 ml d'eau de la cuve dans chacune, avec la seringue. Une seule recevra les gouttes, l'autre sert de témoin."};
+const LIRE = {h: 'Compare les couleurs', p: "Dans le bloc gris, mets la fiole avec les gouttes du côté lisse, et la fiole témoin du côté de l'encoche. Glisse le bloc sur la carte jusqu'à ce que les deux couleurs se ressemblent, et lis le chiffre dans l'encoche."};
+const JBL = {
+  nh4: [FIOLES, {h: '4 gouttes du flacon 1', p: "Dans une seule fiole. Tiens le flacon bien vertical, sans bulle, et fais tourner doucement pour mélanger."}, {h: '4 gouttes du flacon 2', p: 'Dans la même fiole, puis mélange.'}, {h: '5 gouttes du flacon 3', p: "Toujours la même fiole. Mélange, puis lance l'attente."}, {h: 'La couleur se forme', p: 'Pose la fiole et laisse-la tranquille.', t: 15}, {...LIRE, r: 1}],
+  no2: [FIOLES, {h: '5 gouttes du flacon 1', p: 'Dans une seule fiole, flacon bien vertical, puis mélange doucement.'}, {h: '5 gouttes du flacon 2', p: "Dans la même fiole. Mélange, puis lance l'attente."}, {h: 'La couleur se forme', p: 'Pose la fiole et laisse-la tranquille.', t: 5}, {...LIRE, r: 1}],
+  no3: [{h: 'Prépare les deux fioles', p: "Attention, ici c'est 10 ml d'eau de la cuve dans chacune, pas 5. Rince-les d'abord plusieurs fois avec cette eau."}, {h: 'Une grande cuillère rase du réactif 1', p: 'Prends le côté large de la cuillère double, et mets la poudre dans une seule fiole.'}, {h: '6 gouttes du flacon 2', p: "Dans la même fiole. Ferme-la et secoue fort, jusqu'à ce qu'il ne reste qu'un peu de poudre grise au fond."}, {h: 'La couleur se forme', p: 'Pose la fiole et laisse-la tranquille.', t: 10}, {...LIRE, r: 1}],
+  ph: [{h: 'Remplis le petit récipient', p: "Rince-le plusieurs fois avec l'eau de la cuve, puis mets-y 5 ml avec la seringue."}, {h: '5 gouttes de réactif pH', p: 'Flacon bien vertical. Mélange doucement.'}, {h: 'La couleur se forme', p: 'Pose le récipient sur une feuille blanche.', t: 5}, {h: 'Compare les couleurs', p: 'Regarde sur fond blanc et choisis la couleur la plus proche sur la carte.', r: 1}],
+  kh: [{h: 'Remplis le petit récipient', p: "Rince-le plusieurs fois avec l'eau de la cuve, puis mets-y 5 ml avec la seringue."}, {h: 'Compte les gouttes', p: "Mets une goutte, mélange, et recommence jusqu'à ce que l'eau passe du bleu au jaune orangé. Touche le bouton à chaque goutte : une goutte vaut un degré.", c: 1}],
+  gh: [{h: 'Remplis le petit récipient', p: "Rince-le plusieurs fois avec l'eau de la cuve, puis mets-y 5 ml avec la seringue."}, {h: 'Compte les gouttes', p: "Mets une goutte, mélange, et recommence jusqu'à ce que l'eau passe du rouge au vert. Touche le bouton à chaque goutte : une goutte vaut un degré.", c: 1}]
+};
+const JOUR = [
+  {h: 'Prépare le terrain', p: "Éteins la lampe de la cuve. Sors un récipient propre d'un à deux litres, jamais lavé au savon, un tuyau fin et une épuisette. Et ferme la porte : les chats vont trouver ça passionnant."},
+  {h: 'Pose le sachet fermé dans la cuve', p: "L'eau du sachet prend doucement la température de la tienne.", t: 15},
+  {h: 'Verse-les dans le récipient', p: "Crevettes et eau du sachet, tout ensemble. Pose le récipient plus bas que la cuve, sans jamais verser cette eau dans ta cuve."},
+  {h: 'Installe le goutte-à-goutte', p: "Amorce le tuyau depuis la cuve et fais un nœud peu serré, pour obtenir 1 à 2 gouttes par seconde. Couvre le récipient : elles peuvent sauter."},
+  {h: 'Goutte après goutte', p: "Elles s'habituent à ton eau. C'est l'étape la plus importante. Arrête quand le volume a triplé. Si le récipient se refroidit, rapproche-le de la cuve.", t: 90},
+  {h: "Transfère-les à l'épuisette", p: "Une par une, doucement, sans leur eau. Jette ensuite l'eau du récipient."},
+  {h: 'Laisse-les tranquilles', p: "Complète le niveau avec de l'eau à la bonne température. Lampe éteinte jusqu'à demain, et aucun repas pendant 24 heures. Elles vont se cacher, c'est normal. Une carapace vide les premiers jours aussi."},
+  {h: 'Combien sont arrivées ?', p: 'Je les ajoute à ta cuve.', n: 1}
+];
+let RUN = LS.get('run', null);
+const keepRun = () => LS.set('run', RUN), stepsOf = r => r.m === 'jour' ? JOUR.map(s => ({...s})) : r.q.flatMap(k => JBL[k].map(s => ({...s, k})));
+const clock = ms => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${s / 3600 >= 1 ? (s / 3600 | 0) + ':' : ''}${String((s / 60 | 0) % 60).padStart(s >= 3600 ? 2 : 1, '0')}:${String(s % 60).padStart(2, '0')}`; };
+function runView() {
+  const r = RUN; if (!r) return; const all = stepsOf(r), s = all[r.i]; if (!s) return runEnd();
+  const title = r.m === 'jour' ? 'Le jour des crevettes' : P[s.k].n, last = r.i === all.length - 1, wait = s.t && !(r.end && Date.now() >= r.end), v = s.k && r.v[s.k];
+  open(`<h2>${title}</h2><div class="prog" role="img" aria-label="Étape ${r.i + 1} sur ${all.length}">${all.map((x, i) => `<i class="${i < r.i ? 'ok' : i === r.i ? 'now' : ''}"></i>`).join('')}</div>
+  <div class="step px"><b>${s.h}</b><p>${s.p}</p>${s.t ? `<div class="clock" id="rt">${r.end ? clock(r.end - Date.now()) : clock(s.t * 6e4)}</div>${r.end ? '' : `<button type="button" class="gel green" data-run="go">Lancer ${s.t} minutes</button>`}` : ''}
+  ${s.c ? `<div class="clock">${r.n || 0}</div><div class="foot" style="margin-top:0"><button type="button" class="gel pale" data-run="less" ${r.n ? '' : 'disabled'} style="flex:0 1 90px">− 1</button><button type="button" class="gel green" data-run="more">+ 1 goutte</button></div>` : ''}
+  ${s.r ? `<div class="pick">${P[s.k].pick.map(x => `<button type="button" class="px" data-rv="${x}" aria-pressed="${v === x}">${fr(x)}</button>`).join('')}<input id="rv" inputmode="decimal" placeholder="Autre" autocomplete="off" aria-label="Autre valeur" value="${v != null && !P[s.k].pick.includes(v) ? fr(v) : ''}"></div><p id="rvd" class="${v != null ? 'v-' + tone(s.k, v) : ''}" style="font-weight:600;min-height:1.4em">${v != null ? verdict(s.k, v) : ''}</p>` : ''}
+  ${s.n ? `<label class="f" for="run-n" style="border:0"><span>Nombre de crevettes</span><input id="run-n" type="number" inputmode="numeric" min="1" max="60" value="${cfg.shrimps || 8}"></label>` : ''}</div>
+  <div class="foot">${r.i ? '<button type="button" class="gel pale" data-run="prev">Avant</button>' : ''}<button type="button" class="gel ${wait ? 'pale' : 'green'}" data-run="next">${wait ? "Passer l'attente" : last ? 'Terminer' : 'Suivant'}</button></div>
+  <p class="muted" style="margin-top:14px">${r.m === 'jour' ? 'Tu peux fermer et revenir : Ebi garde ta place et le minuteur.' : "D'après la notice JBL ProAquaTest. Si la tienne diffère, suis la tienne."} <button type="button" class="x" data-run="stop">Abandonner</button></p>`);
+}
+function runEnd() {
+  const r = RUN; RUN = null; keepRun(); dlg.close(); SFX.save(); try { Scene3D.cheer(); } catch {}
+  if (r.m === 'jour') { toast('Bienvenue aux crevettes !'); return go('cuve'); }
+  if (Object.keys(r.v).length) { param = r.v.no2 != null ? 'no2' : Object.keys(r.v)[0]; save({id: uid(), kind: 'test', t: Date.now(), v: r.v}); toast('Tests enregistrés'); } else toast('Aucune valeur notée');
+}
+function runDo(a, b) {
+  const r = RUN; if (!r) return dlg.close(); const all = stepsOf(r), s = all[r.i];
+  if (a === 'go') { r.end = Date.now() + s.t * 6e4; r.rung = 0; SFX.pick(); }
+  if (a === 'more' || a === 'less') { r.n = Math.max(0, (r.n || 0) + (a === 'more' ? 1 : -1)); SFX.blip(); }
+  if (a === 'stop') { if (b.textContent !== 'Confirmer') { b.textContent = 'Confirmer'; return; } RUN = null; keepRun(); return dlg.close(); }
+  if (a === 'prev') { r.i--; r.end = null; r.n = 0; }
+  if (a === 'next') {
+    if (s.c && r.n) r.v[s.k] = r.n;
+    if (s.n) { const n = Math.round(num('#run-n', 1, 60, 8)); setCfg({shrimps: n}); save({id: uid(), kind: 'note', t: Date.now(), text: `${n} crevettes dans la cuve`}); }
+    r.i++; r.end = null; r.n = 0; SFX.pick(); if (r.i >= all.length) return runEnd();
+  }
+  keepRun(); runView();
+}
+function runVal(v) { const s = stepsOf(RUN)[RUN.i]; if (v == null) delete RUN.v[s.k]; else RUN.v[s.k] = v; keepRun(); form.querySelectorAll('[data-rv]').forEach(x => x.setAttribute('aria-pressed', +x.dataset.rv === v)); const o = $('#rvd'); o.textContent = v == null ? '' : verdict(s.k, v); o.className = v == null ? '' : 'v-' + tone(s.k, v); }
+setInterval(() => {
+  const p = $('#runp'), r = RUN; p.hidden = !r || dlg.open || aqua; if (!r) return; const s = stepsOf(r)[r.i], left = r.end ? r.end - Date.now() : null;
+  const txt = `${r.m === 'jour' ? 'Jour des crevettes' : s?.k ? P[s.k].n : 'Test'}${left == null ? '' : left > 0 ? ' ' + clock(left) : ' : c\'est prêt'}`; if (p.textContent !== txt) p.textContent = txt;
+  if (dlg.open && $('#rt') && left != null) $('#rt').textContent = clock(left);
+  if (left != null && left <= 0 && !r.rung) { r.rung = 1; keepRun(); SFX.quest(); toast(`${s.h} : c'est prêt`, 5000); if (dlg.open && $('#rt')) runView(); }
+}, 500);
+
+/* ---------- un problème ? ---------- questions courtes, puis quoi faire, dans l'ordre */
+const chg = () => `Change 2 à 3 L d'eau, à ${fr(cfg.heat)} °C, avec 0,5 ml d'AquaSafe par litre.`;
+const PB = {
+  a: {q: "Qu'est-ce qui se passe ?", o: [['Une crevette semble morte', 'mort'], ['Elles montent toutes en surface', 'surf'], ["L'eau est trouble ou colorée", 'eau'], ["La pompe s'arrête ou coule peu", 'pompe'], ["L'eau est trop chaude ou trop froide", 'temp'], ["L'eau baisse très vite", 'fuite'], ['Des algues', 'algue'], ['Des petites bêtes dans la cuve', 'bete'], ['Ma plante fond', 'plante']]},
+  mort: {q: 'À quoi ressemble-t-elle ?', o: [['Vide et transparente', 'mue'], ['Rose, blanche ou opaque', 'mort2']]},
+  mue: {h: "C'est une mue, tout va bien", s: ["Laisse la carapace dans la cuve : elles la mangent pour son calcium.", "Celle qui a mué se cache un ou deux jours, le temps de durcir."], b: 'mue'},
+  mort2: {q: 'Combien en deux jours ?', o: [['Une seule', 'mort1'], ['Plusieurs', 'morts']]},
+  mort1: {h: 'Retire-la, puis teste', s: ["Retire-la avec l'épuisette.", "Teste l'ammonium et les nitrites maintenant.", () => `S'ils ne sont pas à zéro : ${chg().toLowerCase()}`, "Regarde les autres : si elles broutent, c'est bon signe. Une perte isolée arrive, surtout les jours qui suivent l'arrivée."], b: 'test'},
+  morts: {u: 1, h: "Change de l'eau maintenant", s: [chg, 'Retire les mortes et ne nourris plus.', "Teste l'ammonium, les nitrites et la température.", "Cherche un poison : insecticide, parfum, bougie ou ménage près de la cuve, produit au cuivre. L'antiparasitaire des chats aussi : ne mets jamais les mains dans l'eau après l'avoir appliqué.", 'Si ça continue demain, refais un changement de 2 L et appelle un magasin spécialisé avec tes mesures.'], b: 'eau'},
+  surf: {q: "La pompe tourne et l'eau bouge ?", o: [['Oui', 'surf1'], ['Non', 'surf2']]},
+  surf1: {u: 1, h: "Elles manquent d'air, ou l'eau est toxique", s: ['Oriente la sortie de la pompe vers la surface, pour la faire bouger.', chg, "Teste l'ammonium, les nitrites et la température.", 'Ne nourris plus tant que tout ne va pas mieux.'], b: 'eau'},
+  surf2: {u: 1, h: 'Relance la pompe', s: ["Vérifie la prise, puis que l'eau est au-dessus de la grille.", 'Débranche, rince la mousse bleue dans un peu d\'eau de la cuve, rebranche.', "Si elle ne repart pas, brasse l'eau à la main avec un verre propre toutes les 10 minutes, le temps de trouver une pompe à air ou une autre pompe.", chg], b: 'eau'},
+  eau: {q: 'De quelle couleur ?', o: [['Blanche, laiteuse', 'blanc'], ['Verte', 'verte'], ['Jaune ou brune', 'brune'], ['Poussières après avoir touché le sol', 'poussiere']]},
+  blanc: {h: "Des bactéries s'installent", s: ['Laisse la pompe tourner et ne vide surtout pas la cuve.', "Teste l'ammonium et les nitrites.", () => cfg.shrimps ? `S'ils ne sont pas à zéro : ${chg().toLowerCase()}` : 'Pas de crevettes dedans, donc aucun danger : attends.', "Ça s'éclaircit en général en quelques jours."], b: 'test'},
+  verte: {h: "Trop de lumière", s: [() => `Passe ta lampe de ${cfg.hours} h à ${Math.max(4, cfg.hours - 1)} h par jour.`, 'Éloigne la cuve du soleil direct.', "Change 2 L d'eau par semaine.", 'Nourris moins. L\'eau verte est moche, mais pas dangereuse pour les crevettes.'], b: 'eau'},
+  brune: {h: 'Ce sont tes bois', s: ["Ils relâchent des tanins, comme du thé. C'est sans danger, et les crevettes aiment bien.", "Ça s'efface au fil des changements d'eau."], b: 'eau'},
+  poussiere: {h: 'Laisse retomber', s: ["Ne touche plus au sol, la mousse du filtre va tout attraper en quelques heures.", "Demain, rince la mousse bleue dans l'eau de la cuve.", "Teste l'ammonium : remuer ce sol peut en libérer."], b: 'test'},
+  pompe: {q: "L'eau est-elle au-dessus de la grille ?", o: [["Non, elle a baissé", 'pompe1'], ['Oui', 'pompe2']]},
+  pompe1: {u: 1, h: 'Complète le niveau', s: ['Débranche la pompe et le chauffage : à sec, ils peuvent casser.', "Complète doucement, de préférence avec de l'eau osmosée à température.", 'Rebranche et vérifie que ça coule.'], b: 'niveau'},
+  pompe2: {h: 'Nettoie, dans cet ordre', s: ['Débranche tout avant de mettre les mains.', "Presse la mousse bleue dans un peu d'eau de la cuve, jamais sous le robinet.", "Si ça ne suffit pas, ouvre la pompe et nettoie l'hélice à l'eau.", "Si la pompe est restée arrêtée plusieurs heures, garde les billes mouillées et teste l'eau demain : les bactéries ont besoin d'eau qui circule."], b: 'filtre'},
+  temp: {q: 'Combien ?', o: [['Plus de 26 °C', 'chaud'], ['Moins de 20 °C', 'froid']]},
+  chaud: {h: 'Fais-la descendre doucement', s: ['Débranche le chauffage : il est peut-être bloqué.', 'Éteins la lampe et oriente la pompe vers la surface.', "Souffle sur l'eau avec un petit ventilateur. Couvercle entrouvert seulement si les chats ne peuvent pas y aller.", "Jamais de glaçons : c'est le changement brutal qui tue."], b: 'test'},
+  froid: {h: 'Vérifie le chauffage', s: [() => `Est-il branché, sous l'eau, et réglé sur ${fr(cfg.heat)} °C ?`, 'Laisse remonter tout seul, sur plusieurs heures.', "Ne verse jamais d'eau chaude. Les Neocaridina supportent bien le frais, mais pas les sauts."], b: 'test'},
+  fuite: {u: 1, h: "Pense d'abord à l'électricité", s: ["S'il y a de l'eau autour des prises, coupe le courant au disjoncteur avant de toucher quoi que ce soit.", 'Débranche la pompe et le chauffage.', "Essuie, pose une feuille de papier sous la cuve et attends 10 minutes : si elle se mouille, ça fuit.", "En cas de fuite, mets un peu d'eau de la cuve, les plantes, les mousses et les billes dans un seau propre, puis vide la cuve.", "Si le papier reste sec, c'est l'évaporation : complète."], b: 'niveau'},
+  algue: {h: 'Moins de lumière, plus de patience', s: [() => `Une heure de lampe en moins : ${Math.max(4, cfg.hours - 1)} h par jour pendant deux semaines.`, 'Retire à la main ce qui est long, avec une brosse à dents neuve.', "Change 2 L d'eau par semaine et nourris moins.", "N'utilise pas d'anti-algues : beaucoup contiennent du cuivre, mortel pour les crevettes."], b: 'eau'},
+  bete: {q: 'Ça ressemble à quoi ?', o: [['Des points blancs qui sautillent', 'copepode'], ['De fins vers blancs qui ondulent', 'vers'], ['Un ver plat à tête en flèche', 'planaire'], ['Un petit tube avec des tentacules', 'hydre'], ['Un escargot', 'escargot']]},
+  copepode: {h: "De la bonne compagnie", s: ['Ce sont des copépodes ou des ostracodes. Ils sont sans danger, et montrent même que ta cuve vit.']},
+  vers: {h: 'Sans danger, mais bavards', s: ['Des vers de détritus. Ils mangent les restes.', "S'il y en a beaucoup, tu nourris trop : espace les repas et siphonne un peu la surface du sol."]},
+  planaire: {h: 'À retirer', s: ["Les planaires peuvent s'attaquer aux bébés et aux crevettes qui muent.", "Pose un piège à planaires pour la nuit, avec un peu de nourriture dedans.", "Nourris moins. Avant tout produit, demande à un magasin spécialisé s'il est sûr pour tes crevettes."]},
+  hydre: {h: 'Surtout gênante pour les bébés', s: ["Une hydre pique les très petites proies.", 'Retire la feuille ou la décoration où elle est accrochée, et nourris moins.', "Avant tout produit, demande à un magasin spécialisé s'il est sûr pour tes crevettes."]},
+  escargot: {h: 'Un passager clandestin', s: ["Il est arrivé avec tes plantes. Il mange les restes et les algues, sans embêter les crevettes.", "S'ils se multiplient, retire-les à la main et nourris moins."]},
+  plante: {h: "Elle s'adapte", s: ["Des feuilles qui fondent les premières semaines, c'est courant.", 'Coupe les feuilles molles ou transparentes à la base.', 'Regarde les jeunes feuilles : si elles sont belles, tout va bien.', () => plantTxt()], b: 'photo'}
+};
+let pbPath = ['a'];
+function pbView() {
+  const n = PB[pbPath[pbPath.length - 1]], f = x => typeof x === 'function' ? x() : x;
+  open(n.q ? `<h2>${n.q}</h2><div class="opts">${n.o.map(([l, k]) => `<button type="button" class="px" data-pb="${k}">${l}</button>`).join('')}</div><div class="foot">${pbPath.length > 1 ? '<button type="button" class="gel pale" data-pb="<">Retour</button>' : `<button type="button" class="gel pale" data-do="ask">Autre chose : demander à Ebi</button>`}</div>`
+    : `<h2${n.u ? ' class="v-bad"' : ''}>${n.h}</h2>${n.u ? '<p class="muted">À faire tout de suite, dans cet ordre.</p>' : ''}<ol class="todo">${n.s.map(x => `<li>${f(x)}</li>`).join('')}</ol>${cfg.shrimps && poison() && pbPath[1] !== 'mort' ? `<p class="warn">${toxicNow()}</p>` : ''}
+    <div class="foot"><button type="button" class="gel pale" data-pb="<">Retour</button>${n.b ? `<button type="button" class="gel green" data-do="${n.b}">${{test: 'Tester', eau: "Changer l'eau", niveau: 'Niveau complété', filtre: 'Mousse rincée', mue: 'Noter la mue', photo: 'Prendre une photo'}[n.b]}</button>` : ''}</div><button type="button" class="x" data-pb="note">Noter ce problème dans le journal</button>`);
+}
+function pbDo(k) { if (k === '<') pbPath.pop(); else if (k === 'note') { save({id: uid(), kind: 'note', t: Date.now(), text: `Problème : ${PB[pbPath[pbPath.length - 1]].h.toLowerCase()}`}); return toast('Noté dans le journal'); } else pbPath.push(k); if (!pbPath.length) pbPath = ['a']; SFX.blip(); pbView(); }
+
+/* ---------- vacances ---------- */
+const trip = () => { const t = cfg.trip; if (!t?.a || !t?.b) return null; const n = midnight(Date.now()), a = midnight(local(t.a)), b = midnight(local(t.b)); return n > b ? null : {...t, n: Math.round((b - a) / DAY), on: n >= a && n < b, back: n === b, left: Math.round((a - n) / DAY)}; };
+const day2 = s => new Date(local(s)).toLocaleDateString('fr-FR', {weekday: 'long', day: 'numeric', month: 'long'});
+const visits = t => { const o = []; for (let i = 3; i < t.n; i += 3) o.push(iso(local(t.a) + i * DAY + 6 * 36e5)); return o; };
+function sitter(t) {
+  const N = [0, 1, 2].map(i => OLD[cfg.names[i]] || cfg.names[i]), v = visits(t);
+  return `Merci de passer à la maison !\nDu ${day2(t.a)} au ${day2(t.b)}.\n\nL'AQUARIUM\n${v.length ? `Passages : ${v.map(day2).join(', ')}.\n` : ''}1. Regarde si l'eau couvre bien la grille en haut à l'arrière. Sinon, complète doucement avec la bouteille préparée à côté.\n2. Vérifie que l'eau coule et que le thermomètre indique environ ${fr(cfg.heat)} °C.\n3. ${cfg.shrimps ? 'Ne nourris pas les crevettes : elles ont tout ce qu\'il faut.' : 'Il n\'y a rien à nourrir dedans.'}\nLa lampe s'allume et s'éteint toute seule.\nSi la pompe est silencieuse : complète le niveau, débranche, rebranche.\nNe verse aucun produit, et pas de mains crémées ou parfumées dans l'eau.\n\nLES CHATS\n${N[0]} est blanche et noire, ${N[1]} est tigrée, ${N[2]} est roux.\nEau fraîche, gamelles, litière et quelques caresses.${t.cats ? `\n${t.cats}` : ''}\n\nUn doute ? Envoie-moi une photo.`;
+}
+Object.assign(DO, {
+  guide1() { if (RUN) return runView(); const def = cfg.shrimps ? ['nh4', 'no2', 'no3'] : ['nh4', 'no2']; open(`<h2>Tests pas à pas</h2><p>Choisis ce que tu veux mesurer. Je te dis combien de gouttes mettre, et je chronomètre.</p><div class="opts two">${Object.keys(JBL).map(k => `<button type="button" class="px" data-rq="${k}" aria-pressed="${def.includes(k)}">${P[k].n}<small>${{nh4: '20 min', no2: '8 min', no3: '14 min', ph: '7 min', kh: '3 min', gh: '3 min'}[k]}</small></button>`).join('')}</div><div class="foot"><button type="button" class="gel green" id="ok-guide">Commencer</button></div><p class="muted" style="margin-top:12px">Prévu pour les tests en gouttes JBL ProAquaTest.</p>`); },
+  jour() { if (RUN) return runView(); RUN = {m: 'jour', i: 0, end: null, v: {}}; keepRun(); runView(); },
+  souci() { pbPath = ['a']; pbView(); },
+  vacances() {
+    const t = trip(), d = cfg.trip || {}; if (t && !DO.vacances.edit) {
+      const v = visits(t), last = iso(local(t.a) - 18 * 36e5);
+      return open(`<h2>${t.on ? 'Bonnes vacances !' : 'Ton départ'}</h2><p>Du ${day2(t.a)} au ${day2(t.b)}, ${t.n} jour${t.n > 1 ? 's' : ''}.</p><h3 style="font-size:19px;margin:18px 0 4px">Avant de partir</h3><ol class="todo"><li>Deux ou trois jours avant : change 2 L d'eau et teste. Pas la veille, pour voir venir un souci.</li><li>Le ${day2(last)} : remplis au maximum et vérifie que l'eau coule.</li><li>Mets la lampe sur une prise programmable, ${cfg.hours} h par jour.</li><li>Ferme bien le couvercle, et passe les câbles hors de portée des chats.</li><li>${cfg.shrimps ? "Pas de gros repas d'avance : les restes pollueraient l'eau. Des crevettes adultes tiennent une à deux semaines en broutant." : 'Rien à nourrir. Les bactéries continuent leur travail sans toi.'}</li></ol>
+      <p class="warn">${v.length ? `Ton point faible, c'est l'évaporation : si l'eau passe sous la grille, la pompe tourne à sec. Il faut quelqu'un pour compléter environ tous les 3 jours, soit ${v.length} passage${v.length > 1 ? 's' : ''}. Prépare-lui une bouteille d'eau osmosée avec un repère sur la vitre.` : "Pour trois jours ou moins, personne n'a besoin de passer pour la cuve."}</p>
+      <h3 style="font-size:19px;margin:18px 0 4px">La fiche à donner</h3><textarea id="sit" rows="11" aria-label="Fiche pour la personne qui passe">${esc(sitter(t))}</textarea><div class="foot"><button type="button" class="gel green" data-trip="share">Envoyer</button><button type="button" class="gel pale" data-trip="edit">Modifier</button></div><button type="button" class="x" data-trip="off">Annuler ces vacances</button>`);
+    }
+    DO.vacances.edit = 0; open(`<h2>Vacances</h2><p>Donne-moi tes dates. Je prépare la liste avant départ et une fiche pour la personne qui passe.</p><label class="f" for="v-a"><span>Départ</span><input type="date" id="v-a" min="${iso(Date.now())}" value="${t ? esc(d.a) : ''}"></label><label class="f" for="v-b"><span>Retour</span><input type="date" id="v-b" min="${iso(Date.now())}" value="${t ? esc(d.b) : ''}"></label><label class="f one" for="v-c" style="border:0"><span>Pour les chats : portions, habitudes, vétérinaire</span><textarea id="v-c" rows="3" maxlength="500">${esc(d.cats || '')}</textarea></label><div class="foot"><button type="button" class="gel green" id="ok-trip">Préparer</button></div>`);
+  },
+  film() { const s = [...shots()].reverse(); if (s.length < 2) return toast('Il faut au moins deux photos pour faire un film', 3200); filmView(s); }
+});
+/* ---------- film des photos ---------- fondu d'une photo à l'autre */
+function filmView(s) {
+  open(`<h2>Le film de ta cuve</h2><div class="film"><canvas id="fc" width="600" height="800" role="img" aria-label="Les photos de ta cuve qui défilent"></canvas></div><input type="range" id="fr" min="0" max="${s.length - 1}" step=".01" value="0" aria-label="Avancer dans le film"><div class="foot"><button type="button" class="gel green" data-film="play">Pause</button></div>`);
+  const c = $('#fc'), x = c.getContext('2d'), im = s.map(e => { const i = new Image(); i.src = blob(e); return i; }), J = t => Math.max(1, Math.round((midnight(t) - midnight(local(cfg.start))) / DAY) + 1); let pos = 0, on = true, last = performance.now();
+  const put = (i, a) => { const p = im[i]; if (!p?.complete || !p.naturalWidth) return; const k = Math.max(c.width / p.naturalWidth, c.height / p.naturalHeight), w = p.naturalWidth * k, h = p.naturalHeight * k; x.globalAlpha = a; x.drawImage(p, (c.width - w) / 2, (c.height - h) / 2, w, h); x.globalAlpha = 1; };
+  filmView.set = v => { pos = v; on = false; lab(); }; filmView.toggle = () => { on = !on; if (on && pos >= s.length - 1) pos = 0; lab(); }; const lab = () => { const b = form.querySelector('[data-film]'); if (b) b.textContent = on ? 'Pause' : 'Lecture'; };
+  const tick = now => { if (!c.isConnected || !dlg.open) return; const dt = Math.min(.1, (now - last) / 1000); last = now; if (on) { pos += dt / 1.3; if (pos >= s.length - 1) { pos = s.length - 1; on = false; lab(); } $('#fr').value = pos; }
+    const i = Math.min(s.length - 1, pos | 0), f = pos - i, a = Math.max(0, Math.min(1, (f - .45) / .55)); x.fillStyle = '#1b3a7a'; x.fillRect(0, 0, c.width, c.height); put(i, 1); if (a) put(i + 1, a); const e = s[Math.round(pos)]; x.fillStyle = '#fbf7ec'; x.fillRect(20, c.height - 74, 210, 54); x.fillStyle = '#1b3a7a'; x.font = '40px "Jersey 15"'; x.textBaseline = 'middle'; x.fillText(`Jour ${J(e.t)}`, 36, c.height - 46); requestAnimationFrame(tick); };
+  requestAnimationFrame(tick);
+}
+/* ---------- météo, déposée une fois par jour par la veille du soir ---------- */
+let sky = null; const WX = {clear: 'grand ciel bleu', partly: 'quelques nuages', cloudy: 'ciel couvert', fog: 'brouillard', drizzle: 'bruine', rain: 'pluie', sleet: 'neige fondue', snow: 'neige', storm: 'orage'};
+const wxNow = () => { const h = new Date().getHours(), d = h < 7 ? sky?.days?.[iso(Date.now() - DAY)] : sky?.days?.[iso(Date.now())]; if (!d) return null; return {c: h >= 19 || h < 7 ? d.n || d.c : d.c, hi: d.hi, lo: d.lo}; };
+const toolbox = () => `<h2>Modes</h2><div class="opts" style="margin-bottom:30px">${[['guide1', 'Tests pas à pas', 'Les gouttes et les minuteurs'], ['souci', 'Un problème ?', 'Quoi faire, dans l\'ordre'], [cfg.shrimps ? 'jour' : 'crevettes', 'Le jour des crevettes', 'Les accueillir sans les brusquer'], ['vacances', 'Vacances', 'Avant de partir, et la fiche à donner']].map(([k, a, b]) => `<button class="px" data-do="${k}">${a}<small>${b}</small></button>`).join('')}</div>`;
+
+/* ---------- fiches de la cuve ---------- */
+const plantTxt = () => cfg.plant === 'anubias' ? "Son rhizome, la tige épaisse et horizontale, ne doit jamais être enterré : il pourrirait. Coince-le sur un bois ou pose-le sur le sol. Elle pousse lentement." : cfg.plant === 'echinodorus' ? "Ses racines vont dans le sol, le cœur reste à l'air libre. Elle devient vite grande pour 12 L : coupe les feuilles extérieures à la base." : "Regarde sa base. Une tige épaisse et horizontale : c'est un Anubias, ne l'enterre pas. Des feuilles en rosette qui sortent du sol : c'est un Echinodorus, ses racines s'enterrent.";
+/* ---------- demander à Ebi ---------- */
+let sample = null, chat = [], asking = false;
+const SUG = ['Mon eau est trouble', 'Explique mes derniers tests', "Qu'est-ce que je fais cette semaine ?"];
+function brief() {
+  const last = Object.fromEntries(Object.keys(P).map(k => { const l = lastV(k); return [P[k].n, l ? `${l.v} ${P[k].u} (${ago(l.t)})` : 'jamais mesuré']; }));
+  return `Tu es Ebi, une petite crevette, mascotte de l'appli d'aquarium d'un débutant. Tu parles français, tu tutoies, tu es chaleureuse et très concrète.
+Règles : 90 mots maximum, phrases courtes, pas de Markdown ni d'émojis. Commence par quoi faire. Appuie-toi sur les données ci-dessous et dis clairement quand une mesure manque. N'invente aucune donnée. Si tu n'es pas sûre, dis-le et conseille un test ou un magasin spécialisé. Jamais de produit au cuivre, jamais plus de 3 L changés d'un coup, jamais de crevettes tant que NH4 et NO2 ne sont pas à zéro. Si la question ne concerne pas l'aquarium, ramène-la gentiment au sujet.
+Cuve : 21 x 20 x 29 cm, ${cfg.liters} L réels, mise en eau il y a ${day() - 1} jours. Lampe ${cfg.hours} h par jour. Chauffage réglé sur ${cfg.heat} °C. Sol actif volcanique JBL Mount Aso, qui adoucit et acidifie un peu l'eau. 2 bois, une plante de fond (${cfg.plant}), une plante gazonnante. Décante arrière : à gauche, grille en haut avec mousse bleue, ouate, mousses noires, billes de céramique ; à droite, pompe Fluval et chauffage. Conditionneur Tetra AquaSafe, 0,5 ml par litre neuf.
+Crevettes Neocaridina : ${cfg.shrimps} adultes, ${babies()} bébés.
+Dernières mesures : ${JSON.stringify(last)}
+Journal récent : ${diary().slice(0, 14).map(e => `${iso(e.t)} ${label(e)}`).join(' ; ') || 'vide'}`;
+}
+/* réponses toutes prêtes, choisies selon les mots de la question et complétées avec les mesures */
+const flat = t => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/₂/g, '2').replace(/₄/g, '4');
+const say = k => { const l = lastV(k); return l ? `${P[k].n} : ${fr(l.v)}${P[k].u ? ' ' + P[k].u : ''} (${ago(l.t)}), ${verdict(k, l.v).toLowerCase()}.` : `${P[k].n} : pas encore mesuré.`; };
+const toxicNow = () => [say('nh4'), say('no2')].join('\n');
+const KNOW = [
+  [/(mort|bouge plus|immobile|decede)/, () => `Si elle est vide et transparente, c'est une mue : laisse-la. Si elle est rose et opaque, retire-la vite.\n\nTeste ensuite NH4 et NO2 tout de suite. S'ils ne sont pas à zéro, change 2 à 3 L.\n\n${toxicNow()}`],
+  [/(surface|respire|oxygene)/, () => `Signe d'alerte : manque d'oxygène ou eau toxique. Oriente la buse vers la surface, teste NH4, NO2 et la température, puis change 2 à 3 L d'eau à ${fr(cfg.heat)} °C.\n\n${toxicNow()}`],
+  [/(trouble|blanche|laiteu)/, () => `Eau blanche dans une cuve de ${day()} jours : le plus souvent des bactéries qui s'installent. Laisse la pompe tourner, ne vide rien, et teste. Ça s'éclaircit en général en quelques jours.\n\n${toxicNow()}`],
+  [/(eau verte|algue|vert)/, () => `Trop de lumière, le plus souvent. Ta lampe tourne ${cfg.hours} h par jour : essaie une heure de moins pendant deux semaines, éloigne la cuve du soleil et change 2 L par semaine.`],
+  [/(voile|bois|gluant|moisi)/, () => 'Un voile blanc sur le bois est normal au début et sans danger. Les crevettes le mangent. Tu peux le retirer avec une brosse à dents neuve.'],
+  [/(quand|puis-je|peux|mettre|acheter|ajouter|pret).*(crevette)|crevette.*(quand|pret)/, () => { const c = conds(), ko = c.filter(x => !x.ok); return ko.length ? `Pas encore. Il manque :\n${ko.map(x => `• ${x.n} (${x.d})`).join('\n')}` : 'Oui, les 4 conditions sont réunies. Acclimate-les au goutte-à-goutte pendant 1 à 2 heures.'; }],
+  [/(test|mesure|resultat|valeur|explique)/, () => tests().length ? `Voici où tu en es :\n${Object.keys(P).filter(lastV).map(say).join('\n')}` : "Tu n'as encore noté aucun test. Commence par NH4 et NO2 : je te dirai aussitôt ce qu'ils veulent dire."],
+  [/(nourri|manger|repas|nourriture)/, () => cfg.shrimps ? `Une toute petite portion, finie en 2 heures, 2 ou 3 fois par semaine. Tu as noté ${mealState().w} repas en 7 jours.` : "Pas de crevettes, donc pas de repas. Une toute petite pincée tous les 2 ou 3 jours suffit à nourrir les bactéries du cyclage."],
+  [/(changer|changement|vider|renouvel|toute l.eau|combien.*eau)/, () => { const r = care('eau'); return `Jamais toute l'eau. 2 L par semaine, avec 1 ml d'AquaSafe, à ${fr(cfg.heat)} °C. ${r.last ? `Dernier changement ${ago(r.last.t)}.` : 'Aucun changement noté pour le moment.'}`; }],
+  [/(evapor|niveau|baisse|complete)/, () => "L'eau s'évapore, surtout dans une petite cuve. Complète tous les 2 ou 3 jours, de préférence avec de l'eau osmosée, et garde l'eau au-dessus de la grille : sinon la pompe tourne à sec."],
+  [/(cycl|bacterie|nitrite|no2|ammonium|nh4)/, () => `Des bactéries s'installent et transforment l'ammonium en nitrites, puis en nitrates. Compte souvent 3 à 6 semaines. Tu es au jour ${day()}.\n\n${toxicNow()}`],
+  [/\b(ph|gh|kh|durete)\b/, () => `${say('ph')}\n${say('gh')}\n${say('kh')}\n\nTon sol rend l'eau plus douce et un peu acide. Si GH ou KH descend trop, un magasin peut te conseiller un sel minéral pour crevettes. Avance lentement.`],
+  [/(chaud|froid|temperature|degre)/, () => `${say('temp')} Ton chauffage est réglé sur ${fr(cfg.heat)} °C. Entre 20 et 25 °C, tout va bien. Au-dessus de 26 °C, éteins la lampe et aère.`],
+  [/(plante|feuille|fond|jauni|anubias|gazon)/, () => `Des feuilles qui fondent après la plantation, c'est courant. Coupe les mortes et regarde les jeunes : si elles sont belles, tout va bien.\n\n${plantTxt()}`],
+  [/(pompe|bruit|debit|filtre|mousse|ouate|bille)/, () => "Vérifie d'abord que l'eau est au-dessus de la grille et que la mousse bleue n'est pas bouchée. Rince les mousses dans l'eau de la cuve, jamais sous le robinet, et ne nettoie pas tout le même jour."],
+  [/(mue|carapace)/, () => 'Une mue est une carapace vide et transparente. Laisse-la dans la cuve : les crevettes la mangent pour son calcium. Un GH entre 6 et 10 les aide à bien muer.'],
+  [/(chat|minou)/, () => `${[0, 1, 2].map(catN).join(', ')} adorent la cuve, mais pas l'inverse. Garde le couvercle bien posé et fais une boucle vers le bas aux câbles, sous le niveau des prises, pour que l'eau n'y coule pas.`],
+  [/(lampe|lumiere|eclairage)/, () => `Ta lampe : ${cfg.hours} h par jour, de ${cfg.on} h à ${(cfg.on + cfg.hours) % 24} h. C'est une bonne durée pour débuter. Baisse d'une heure si des algues arrivent.`],
+  [/(semaine|faire|aujourd|prochain|programme)/, () => { const l = todos(); return l.length ? `À faire :\n${l.map(x => `• ${x.n}. ${x.p}`).join('\n')}` : "Rien en retard. Regarde la cuve, vérifie que l'eau coule et profite."; }],
+  [/(bonjour|salut|coucou|merci|ca va)/, () => 'Coucou ! Pose-moi une question sur ton eau, tes plantes ou tes futures crevettes.']
+];
+function chatView() {
+  open(`<h2>Demande à Ebi</h2><p class="muted">Ebi répond tout de suite, avec tes mesures, sans rien consommer. Pour une question plus pointue, tu peux demander à Claude.</p>
+  <div class="chat" id="chat"></div>${chat.length ? '' : `<div class="sug">${SUG.map(q => `<button type="button" class="px" data-ask="${esc(q)}">${q}</button>`).join('')}</div>`}
+  <label class="f one" for="q-ask" style="border:0"><span>Ta question</span><input id="q-ask" maxlength="400" autocomplete="off" enterkeyhint="send"></label><div class="foot" style="margin-top:4px"><button type="button" class="gel green" id="ok-ask" ${asking ? 'disabled' : ''}>Demander</button>${sample && chat.length ? `<button type="button" class="gel pale" id="ok-claude" ${asking ? 'disabled' : ''}>Creuser avec Claude</button>` : ''}</div>`);
+  bubbles();
+}
+function bubbles() { const c = $('#chat'); if (!c) return; c.textContent = ''; for (const m of chat) { const p = document.createElement('p'); p.className = 'px' + (m.role === 'user' ? ' me' : ''); p.textContent = m.content || 'Ebi réfléchit…'; c.append(p); } }
+function ask(q) {
+  q = (q || '').trim(); if (!q || asking) return; const f = flat(q), hit = KNOW.find(([re]) => re.test(f));
+  chat.push({role: 'user', content: q}, {role: 'assistant', content: hit ? hit[1]() : `Celle-là, je ne la connais pas.${sample ? ' Touche « Creuser avec Claude » pour une vraie réponse.' : ' Regarde le Guide, ou demande à un magasin spécialisé.'}`}); chatView(); SFX.pick(); dlg.scrollTop = dlg.scrollHeight;
+}
+async function askClaude(q) {
+  q = (q || '').trim(); if (!q || !sample || asking) return; asking = true; const turns = [...chat.filter(m => !m.err), {role: 'user', content: q}].slice(-7); while (turns[0].role !== 'user') turns.shift();
+  chat.push({role: 'user', content: q}); const a = {role: 'assistant', content: ''}; chat.push(a); chatView();
+  const input = turns.map((m, i) => ({role: m.role, content: i ? m.content : `${brief()}\n\nQuestion : ${m.content}`}));
+  try { const r = await sample(input, {cache: false, onText: ({text}) => { a.content = text; const p = $('#chat')?.lastChild; if (p) p.textContent = text; }}); a.content = r.text || 'Je n\'ai rien trouvé à dire. Reformule ?'; SFX.pick(); }
+  catch (e) { a.err = true; chat[chat.length - 2].err = true; a.content = e?.code === 'rate_limited' ? 'Trop de questions à la suite. Réessaie dans un moment.' : e?.code === 'not_granted' ? "Tu n'as pas autorisé Ebi à répondre. Tu peux le faire à la prochaine question." : "Je n'ai pas réussi à répondre. Vérifie ta connexion et réessaie."; }
+  asking = false; bubbles(); if ($('#chat')) chatView();
+}
+const INFO = {
+  sol: ['Sol', 'Sol', "JBL Mount Aso, un sol volcanique actif. Il rend l'eau plus douce et un peu acide, donc surveille pH, GH et KH. Ne le remue pas et ne le rince pas : il abrite de bonnes bactéries."],
+  bois: ['Bois', 'Bois', "Un voile blanc et gluant les premières semaines est normal et sans danger. Les crevettes adorent le brouter. L'eau peut aussi jaunir un peu."],
+  plante: ['Plante de fond', 'Plante', plantTxt],
+  tapis: ['Plante gazonnante', 'Gazon', "Certaines feuilles peuvent fondre au début, le temps de s'adapter. Retire ce qui est mort. Sans CO₂ ajouté, le tapis avance doucement."],
+  mousse: ['Mousse bleue', 'Mousse', "Devant la grille, en haut à gauche : elle empêche les crevettes de passer dans la décante. Si elle s'encrasse, l'eau passe mal et le niveau baisse côté pompe. Presse-la dans l'eau retirée de la cuve, jamais sous le robinet."],
+  ouate: ['Ouate', 'Ouate', "Elle retient les poussières fines. C'est la seule partie qui se remplace : change-la quand elle est brune, sans toucher aux mousses ni aux billes le même jour."],
+  filtre: ['Mousses noires', 'Mousses', "Elles retiennent les saletés et logent des bactéries. Une fois par mois, presse-les doucement dans l'eau de la cuve, une à la fois."],
+  billes: ['Billes de céramique', 'Billes', "La maison des bactéries qui transforment NH₄ et NO₂. N'y touche pas pendant le cyclage. Ensuite, un léger rinçage dans l'eau de la cuve suffit, une ou deux fois par an."],
+  pompe: ['Pompe Fluval', 'Pompe', "Compartiment de droite. À mi-puissance ou au minimum, la buse vers la surface pour l'oxygène. Elle tourne jour et nuit. Si l'eau descend sous la grille, son compartiment se vide : complète avant."],
+  chauffage: ['Chauffage', 'Chauffage', () => `Compartiment de droite, réglé sur ${fr(cfg.heat)} °C. Il doit rester sous l'eau. Débranche-le avant chaque changement d'eau et attends 15 minutes avant de le sortir : à l'air, il peut casser.`],
+  thermo: ['Thermomètre', 'Thermo', "Un coup d'œil par jour suffit. Au-dessus de 26 °C, éteins la lampe et ouvre la cuve pour rafraîchir doucement."],
+  lampe: ['Lampe', 'Lampe', () => `${cfg.hours} h par jour, de ${cfg.on} h à ${(cfg.on + cfg.hours) % 24} h. Si des algues apparaissent, baisse d'une heure. La cuve 3D suit cet horaire, et s'éclaire aussi avec le jour. Règle-le comme ton programmateur.`],
+  mascotte: ['Ebi', '', () => cfg.shrimps ? "Ses copines sont installées. Elle reste là pour te donner la consigne du jour." : "Elle attend dans sa bulle que l'eau soit sûre. Quand les 4 conditions du Suivi sont remplies, tu peux accueillir les tiennes."],
+  crevette: ['Neocaridina', '', "Elles grandissent en muant. Une carapace vide et transparente n'est pas une crevette morte : laisse-la, elles la mangent pour récupérer le calcium. Attention au cuivre, présent dans certains traitements et engrais : il les tue."]
+};
+const petAt = {}, taps = {};
+const rapid = (k, ms) => { const t = Date.now(); taps[k] = [...(taps[k] || []).filter(x => t - x < ms), t]; return taps[k].length; };
+function found(k) { if (!cfg.eggs?.[k]) setCfg({eggs: {...cfg.eggs, [k]: Date.now()}}); }
+const EGG = {
+  telephone: () => { SFX.dring(); toast('Dring dring… « Allô ? Ici la mer. »', 3200); }, tele: () => { SFX.pick(); toast('Canal Ebi, 100 % crevettes', 2600); }, tableau: () => { SFX.bubble(); toast("Tiens, quelqu'un nage dans la peinture", 2800); },
+  enceinte: () => { SFX.jazz(); toast('Côté B : « Blues de la crevette »', 3000); }, appareil: () => { SFX.clic(); const f = document.createElement('div'); f.className = 'flash'; document.body.append(f); setTimeout(() => f.remove(), 700); }
+};
+function info(k) {
+  if (EGG[k]) { try { Scene3D.egg(k); } catch {} EGG[k](); return found(k); }
+  if (k === 'maneki') { SFX.pick(); if (rapid(k, 5000) >= 5) { taps[k] = []; try { Scene3D.egg(k); } catch {} SFX.coin(); toast('Fortune et eau claire !', 2600); found(k); } return; }
+  if (k === 'lampadaire' && rapid(k, 5000) >= 6) { taps[k] = []; try { Scene3D.egg('disco'); } catch {} SFX.disco(); toast('Disco !', 2600); return found('disco'); }
+  if (k === 'lampadaire') { try { const on = Scene3D.lamp(); SFX.pick(); toast(on ? 'Lampadaire allumé' : 'Lampadaire éteint', 1400); } catch {} return; }
+  if (/^chat\d/.test(k)) { const n = +k[4]; try { if (!Scene3D.pet(n)) return; } catch { return; } if (rapid(k, 4000) >= 4) { taps[k] = []; try { Scene3D.zoomies(n); } catch {} SFX.miaou(); toast(`${catN(n)} part en folie !`, 2600); return found('folie'); } SFX.purr(); toast(`${catN(n)} ronronne`, 1600); if (Date.now() - (petAt[n] || 0) > 6000) { petAt[n] = Date.now(); setCfg({pets: (cfg.pets || 0) + 1, petted: {...cfg.petted, [n]: 1}}); } return; }
+  if (k !== 'fenetre') try { if (Scene3D.level() > 0 && cfg.place === 'salon' && tab === 'cuve' && k !== 'mascotte') { Scene3D.view(0); SFX.pick(); $('#b-view').setAttribute('aria-pressed', false); return; } } catch {}
+  if (k === 'fenetre') { const w = wxNow(); SFX.pick(); return toast(w ? `Dehors : ${WX[w.c] || w.c}, ${Math.round(w.lo)} à ${Math.round(w.hi)} °C` : window.EBI_WEB ? 'Pas de météo pour le moment' : 'La météo arrive chaque soir', 3000); }
+  const i = INFO[k]; if (!i) return; try { Scene3D.face(k); } catch {}
+  const act = k === 'thermo' || k === 'sol' ? 'test' : k === 'chauffage' ? 'eau' : k === 'pompe' ? 'niveau' : k === 'mousse' || k === 'filtre' ? 'filtre' : k === 'lampe' || k === 'plante' ? 'set' : null;
+  open(`<h2>${i[0]}</h2><p>${esc(typeof i[2] === 'function' ? i[2]() : i[2])}</p>${act ? `<div class="foot"><button type="button" class="gel" data-do="${act}">${act === 'set' ? 'Régler' : ACT[act]}</button></div>` : ''}`);
+}
+const G = [
+  ['Un problème ?', [
+    ["Eau blanche et trouble", "<p>Très courant dans une cuve neuve : les bactéries se multiplient.</p><ol><li>Ne change rien, laisse la pompe tourner.</li><li>Teste NH₄ et NO₂.</li><li>Ça s'éclaircit en général en quelques jours.</li></ol>"],
+    ["Eau verte", "<p>Des algues microscopiques, souvent trop de lumière.</p><ol><li>Baisse la lampe à 4 ou 5 h par jour.</li><li>Éloigne la cuve du soleil direct.</li><li>Change 2 L d'eau par semaine.</li></ol>"],
+    ["Dépôt brun sur les vitres ou les feuilles", "<p>Des diatomées, typiques des premières semaines. Essuie-les. Elles disparaissent souvent seules, et les crevettes les mangent.</p>"],
+    ["Voile blanc sur le bois", "<p>Un biofilm normal et sans danger. Laisse-le ou retire-le à la brosse à dents neuve.</p>"],
+    ["Une crevette ne bouge plus", "<ol><li>Transparente et vide : c'est une mue, laisse-la.</li><li>Rose, opaque, immobile : elle est sans doute morte. Retire-la vite.</li><li>Teste NH₄ et NO₂ tout de suite. S'ils ne sont pas à zéro, change 2 à 3 L.</li></ol>"],
+    ["Elles montent toutes à la surface", "<p>Signe d'alerte : manque d'oxygène ou eau toxique.</p><ol><li>Oriente la buse vers la surface.</li><li>Teste NH₄, NO₂ et la température.</li><li>Change 2 à 3 L d'eau à la même température.</li></ol>"],
+    ["Les feuilles fondent", "<p>Fréquent après la plantation. Coupe les feuilles mortes et surveille les jeunes : si elles sont belles, tout va bien.</p>"],
+    ["La pompe fait du bruit ou débite peu", "<ol><li>Vérifie que l'eau est bien au-dessus de la grille, et que la mousse bleue n'est pas bouchée.</li><li>Débranche, puis rince la mousse dans l'eau de la cuve.</li><li>Nettoie l'hélice de la pompe.</li></ol>"]]],
+  ['Ta routine', [
+    ["Chaque jour", "<p>Un regard : température, pompe qui coule, plantes, et plus tard crevettes actives.</p>"],
+    ["Chaque semaine", "<ul><li>Change 2 L d'eau, avec 1 ml d'AquaSafe.</li><li>Teste l'eau (tous les 2 ou 3 jours en cyclage).</li><li>Complète l'eau évaporée, de préférence avec de l'eau osmosée : le calcaire, lui, ne s'évapore pas.</li></ul>"],
+    ["Faut-il changer toute l'eau ?", "<p><b>Non, jamais.</b> Tout changer ferait varier d'un coup la température, le pH et la dureté, ce que les crevettes supportent mal.</p><ul><li>Pendant le cyclage : 2 L par semaine.</li><li>Avec les crevettes : 1 à 2 L par semaine, versés doucement, à la même température.</li><li>Si NH₄ ou NO₂ remonte avec des crevettes : 2 à 3 L tout de suite, puis un test le lendemain.</li><li>Entre deux : complète seulement l'eau évaporée.</li></ul>"],
+    ["Chaque mois", "<ul><li>Presse la mousse dans l'eau retirée de la cuve.</li><li>Taille les plantes.</li><li>Nettoie la buse et l'hélice de la pompe.</li></ul>"],
+    ["Nourrir les crevettes", "<p>Très peu : ce qu'elles finissent en 2 heures, 2 ou 3 fois par semaine. Trop nourrir est l'erreur la plus fréquente.</p>"]]],
+  ['Comprendre', [
+    ["Le cyclage, c'est quoi ?", "<p>Des bactéries s'installent dans le filtre et le sol. Elles transforment l'ammonium (NH₄) en nitrites (NO₂), puis en nitrates (NO₃). Il faut souvent 3 à 6 semaines. Tant que NH₄ et NO₂ ne sont pas à zéro, l'eau tue les crevettes.</p><p style=\"margin-top:8px\">Pour nourrir ces bactéries dans une cuve vide, une petite pincée de nourriture tous les 2 ou 3 jours suffit.</p>"],
+    ...Object.values(P).map(p => [p.n, `<p>${p.why}</p><p class="muted">Idéal : ${fr(p.good[0])} à ${fr(p.good[1])} ${p.u}. Acceptable : ${fr(p.ok[0])} à ${fr(p.ok[1])} ${p.u}.</p>`])]]
+];
+const guide = () => '<h2>Guide</h2><p class="muted">Des repères pour débuter. En cas de doute, montre tes mesures à un magasin spécialisé.</p>' + G.map(([t, l]) => `<h3>${t}</h3>${l.map(([q, a]) => `<details class="px"><summary>${q}</summary><div>${a}</div></details>`).join('')}`).join('');
+
+/* ---------- interactions ---------- */
+const TABS = ['cuve', 'suivi', 'carnet', 'guide'];
+function setTab(t) { tab = t; $('#app').dataset.tab = t; document.querySelectorAll('nav button').forEach(b => b.dataset.tab === t ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')); draw(); }
+function go(t, then) { if (t === tab) { then?.(); return; } SFX.pick(); K.wipe(() => { setTab(t); then?.(); }); }
+$('#box').addEventListener('click', nextPage);
+$('#b-ebi').addEventListener('click', () => { SFX.pick(); ebi(hello(), true); });
+document.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b || form.contains(b)) return;
+  if (b.dataset.tab) return go(b.dataset.tab);
+  if (b.dataset.do) return DO[b.dataset.do]();
+  if (b.dataset.param) { param = b.dataset.param; return panel(); }
+  if (b.dataset.del) { if (armed === b.dataset.del) { armed = null; drop(b.dataset.del); toast('Effacé'); } else { armed = b.dataset.del; panel(); } return; }
+  if (b.dataset.part) return info(b.dataset.part);
+  if (b.dataset.photo) return showPhoto(b.dataset.photo);
+  if (b.id === 'b-photo') return $('#f-photo').click();
+  if (b.dataset.stamp) return showStamp(b.dataset.stamp);
+  if (b.dataset.fam) return showFam(b.dataset.fam);
+  if (b.dataset.crev) return DO.fiche(b.dataset.crev);
+  if (b.id === 'b-bell') return DO.cloche();
+  if (b.id === 'b-view' && aqua) return aquaView(false);
+  if (b.id === 'runp') return runView();
+  if (b.id === 'b-view') { let w = false; try { w = Scene3D.view(); } catch {} SFX.pick(); b.setAttribute('aria-pressed', w); return; }
+  if (b.id === 'b-set') DO.set();
+  if (b.id === 'b-aqua') return aquaView(true);
+  if (b.id === 'aq-x') return aquaView(false);
+  if (b.id === 'aq-n') { SFX.pick(); try { if (!cfg.shrimps && !demo) { demo = true; Scene3D.set({shrimps: 8, colors: []}); $('#aq-t').textContent = 'Aperçu avec 8 crevettes'; b.textContent = 'Suivante'; } else Scene3D.next(); } catch {} return; }
+  if (b.id === 'b-explore') { explore = !explore; b.setAttribute('aria-pressed', explore); insets(); }
+});
+$('#pins').innerHTML = Object.entries(INFO).filter(([, v]) => v[1]).map(([k, v]) => `<button data-part="${k}"><span class="px">${v[1]}</span></button>`).join('');
+const pins = [...$('#pins').children];
+try {
+  Scene3D.init($('#c'), {pick: info, event: k => { if (tab !== 'cuve') return; SFX.miaou(); toast('Oups… ce n\'est pas moi.', 3000); found(k); }, frame: at => { if (!explore) return; for (const b of pins) { const p = at(b.dataset.part); b.hidden = !p; if (p) b.style.transform = `translate(${p.x}px,${p.y - 22}px)`; } }});
+} catch (err) { console.error(err); $('#c').hidden = true; toast("La 3D ne s'affiche pas sur cet appareil, le reste fonctionne."); }
+const start = d => { if (TABS.includes(d?.tab)) tab = d.tab; setTab(tab);
+  const open = () => { try { Scene3D.intro(); } catch {} K.wipe(() => { $('#splash')?.remove(); setTimeout(draw, matchMedia('(prefers-reduced-motion:reduce)').matches ? 0 : 1700); }); };
+  setTimeout(open, 650); if (d?.draft) { DO.test(); for (const k in d.draft) mark(k, d.draft[k]); } };
+window.claude?.hot?.snapshot?.(() => ({tab, draft: dlg.open && $('#ok-test') ? draft : null}));
+if (window.claude?.hot?.ready) window.claude.hot.ready(start); else start(window.claude?.hot?.data ?? {});
+form.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'q-ask') { e.preventDefault(); ask(e.target.value); } });
+dlg.addEventListener('close', () => { SFX.back(); draw(); });
+addEventListener('resize', () => { panel(); insets(); });
+setInterval(() => { if (!document.hidden && !dlg.open) { const y = $('#panel').scrollTop; draw(); $('#panel').scrollTop = y; } }, 60000);
+document.fonts?.ready.then(insets);
+connect(); connectAssets(); connectSample();
+}
+
+/* la case sous le doigt se colore ; dans le menu, on peut glisser d'une case à l'autre et lâcher sur la bonne */
+{ let on = null, from = null; const SEL = '#menu button,.pick button,.opts button,#b-aqua,#b-ebi', aim = b => { if (b === on) return; on?.classList.remove('on'); on = b; b?.classList.add('on'); };
+  addEventListener('pointerdown', e => { const b = e.target.closest?.(SEL); if (!b || b.disabled) return; aim(b); from = b.closest('#menu') ? b : null; if (from && b.hasPointerCapture?.(e.pointerId)) b.releasePointerCapture(e.pointerId); });
+  addEventListener('pointermove', e => { if (from) aim(document.elementFromPoint(e.clientX, e.clientY)?.closest('#menu button') || null); });
+  addEventListener('pointerup', () => { const b = on, f = from; from = null; aim(null); if (f && b && b !== f) b.click(); });
+  addEventListener('pointercancel', () => { from = null; aim(null); }); }
