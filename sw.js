@@ -1,5 +1,5 @@
 /* réseau d'abord, copie locale si la connexion manque */
-const C = 'ebi-11', FILES = ['./', 'index.html', 'three.min.js', 'kit.js', 'salon.js', 'scene.js', 'web.js', 'supabase.js', 'cloud.js', 'app.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'fonts/jersey-15-latin-400-normal.woff2', 'fonts/dela-gothic-one-latin-400-normal.woff2', 'fonts/hind-latin-400-normal.woff2', 'fonts/hind-latin-500-normal.woff2', 'fonts/hind-latin-600-normal.woff2', 'fonts/hind-latin-700-normal.woff2'];
+const C = 'ebi-12', FILES = ['./', 'index.html', 'three.min.js', 'kit.js', 'salon.js', 'scene.js', 'web.js', 'supabase.js', 'cloud.js', 'app.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'fonts/jersey-15-latin-400-normal.woff2', 'fonts/dela-gothic-one-latin-400-normal.woff2', 'fonts/hind-latin-400-normal.woff2', 'fonts/hind-latin-500-normal.woff2', 'fonts/hind-latin-600-normal.woff2', 'fonts/hind-latin-700-normal.woff2'];
 self.addEventListener('install', e => e.waitUntil(caches.open(C).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x.startsWith('ebi-') && x !== C).map(x => caches.delete(x)))).then(() => self.clients.claim())));
 self.addEventListener('push', e => {
