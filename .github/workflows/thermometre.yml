@@ -2,7 +2,7 @@
 name: Programme du thermomètre
 on:
   push:
-    paths: ['thermometre/programme/**', '.github/workflows/thermometre.yml']
+    paths: ['thermometre/programme/**', 'thermometre/textes.py', '.github/workflows/thermometre.yml']
   workflow_dispatch:
 permissions:
   contents: write
@@ -21,9 +21,8 @@ jobs:
           /tmp/arduino-cli lib install WiFiManager@2.0.17 OneWire@2.3.8 DallasTemperature@3.9.0
       - name: Compilation
         run: |
-          ls ~/Arduino/libraries/WiFiManager
-          /tmp/arduino-cli compile --fqbn esp32:esp32:esp32 --warnings default --output-dir /tmp/out \
-            --build-property "compiler.cpp.extra_flags=-I$HOME/Arduino/libraries/WiFiManager -DWM_STRINGS_FILE=\"wm_strings_fr.h\"" thermometre/programme
+          python3 thermometre/textes.py ~/Arduino/libraries/WiFiManager/wm_strings_en.h
+          /tmp/arduino-cli compile --fqbn esp32:esp32:esp32 --warnings default --output-dir /tmp/out thermometre/programme
           ls -la /tmp/out
           cp /tmp/out/programme.ino.merged.bin thermometre/ebi-thermo.bin
       - name: Démarrage sur une carte simulée (sans Wi-Fi)
