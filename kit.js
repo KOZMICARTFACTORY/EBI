@@ -34,9 +34,9 @@ window.Kit = (() => {
     const id = ++run; if (calm) { mid(); return; }
     const W = cv.width = Math.ceil(innerWidth / PX), H = cv.height = Math.ceil(innerHeight / PX), band = 20, im = g.createImageData(W, H), px = new Uint32Array(im.data.buffer), water = 0xffe6c38f, deep = 0xffdcb47a;
     const up = [...Array(Math.round(W / 2.4))].map(() => ({x: Math.random() * W, o: Math.random() * 34 - 13, r: 1 + Math.random() ** 1.6 * 6 | 0, w: Math.random() * 6, end: Math.random() < .5}));
-    let t0 = null, done = false; const A = 430, B = 520, end = () => { if (!done) { done = true; mid(); } };
+    let seen = null, e = 0, done = false; const A = 430, B = 520, end = () => { if (!done) { done = true; mid(); } };
     const step = t => {
-      if (id !== run) { end(); return; } t0 ??= t; const e = t - t0, a = Math.min(1, e / A), o = Math.max(0, (e - A) / B); if (e >= A) end();
+      if (id !== run) { end(); return; } e += seen === null ? 0 : Math.min(t - seen, 40); seen = t; /* une image en retard ralentit la vague au lieu de la faire sauter */ const a = Math.min(1, e / A), o = Math.max(0, (e - A) / B); if (e >= A) end();
       if (o >= 1) { g.clearRect(0, 0, W, H); return; }
       const top = H + band - a * (H + band * 2), bot = H + band - o * (H + band * 2);
       for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
@@ -47,7 +47,7 @@ window.Kit = (() => {
       for (const u of up) pearl(u.x + Math.sin(t * .008 + u.w) * 2, (u.end ? bot : top) + u.o, u.r);
       requestAnimationFrame(step);
     };
-    [0, 90, 190, 420, 520].forEach(d => setTimeout(S.bubble, d)); requestAnimationFrame(step); setTimeout(end, 950);
+    [0, 90, 190, 420, 520].forEach(d => setTimeout(S.bubble, d)); requestAnimationFrame(step); setTimeout(end, 3000);
   }
 
   /* sons : petites ondes carrées, fabriquées sur place */
