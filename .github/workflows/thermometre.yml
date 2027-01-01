@@ -22,7 +22,7 @@ jobs:
       - name: Compilation
         run: |
           python3 thermometre/textes.py ~/Arduino/libraries/WiFiManager/wm_strings_en.h
-          /tmp/arduino-cli compile --fqbn esp32:esp32:esp32 --warnings default --output-dir /tmp/out thermometre/programme
+          /tmp/arduino-cli compile --fqbn esp32:esp32:esp32:FlashMode=dio,FlashFreq=40 --warnings default --output-dir /tmp/out thermometre/programme
           ls -la /tmp/out
           cp /tmp/out/programme.ino.merged.bin thermometre/ebi-thermo.bin
       - name: Les mêmes certificats et le même envoi, avec un faux code
