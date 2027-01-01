@@ -234,6 +234,7 @@ function todos() {
   if (td >= every) o.push({n: "Teste l'eau", p: t ? `Dernier test ${ago(t.t)}.` : 'Aucun test pour le moment.', k: 'test'});
   for (const c of CARE) { const r = care(c.k); if (r.left <= 0) o.push({n: c.n, p: r.last ? `Dernière fois ${ago(r.last.t)}.` : `Prévu tous les ${c.every} jours.`, k: c.k}); }
   if (cfg.shrimps && mealState().d >= 3 && !poison()) o.push({n: 'Petit repas', p: "Rien de noté depuis 3 jours ou plus.", k: 'repas'});
+  for (const s of stockBad()) o.push({n: s.n, p: stockSay(s) + '.', k: 'reserves'});
   const ph = shots()[0]; if (assets && since(ph ? ph.t : local(cfg.start)) >= 7) o.push({n: 'Photo de la semaine', p: 'Toujours du même endroit.', k: 'photo'});
   return o;
 }
@@ -275,7 +276,7 @@ function draw() {
   const td = todos().length; $('#bell-n').hidden = !td; $('#bell-n').textContent = td; $('#b-bell').setAttribute('aria-label', `Notifications : ${td}`);
   K.set({sound: cfg.sound, ambient: cfg.sound && tab === 'cuve'});
   { const p = $('#pins [data-part=escargot] span'); if (p) p.textContent = cfg.snail || 'Escargot'; }
-  try { Scene3D.set({day: day(), status: a.s, light, shrimps: demo ? 8 : Math.min(cfg.shrimps, 24), babies: Math.min(babies(), 16), colors: team().map(e => tint(e.color)), decor: QUESTS.filter(q => cfg.quests?.[q.id]).map(q => q.id), look: cfg.look, place: cfg.place, cats: cfg.cats, esc: !!cfg.snail, sky: cfg.sky, wx: wxNow()?.c || '', plant: cfg.plant, ...(mood >= 0 ? {} : (({milk, alg, clear, scrub, drop}) => ({milk, alg, clear, scrub, drop, front: aqua && scrub ? 1 : 0}))(life()))}); } catch {}
+  try { Scene3D.set({day: day(), status: a.s, light, shrimps: demo ? 8 : Math.min(cfg.shrimps, 24), babies: Math.min(babies(), 16), colors: team().map(e => tint(e.color)), decor: QUESTS.filter(q => cfg.quests?.[q.id]).map(q => q.id), look: cfg.look, place: cfg.place, cats: cfg.cats, esc: !!cfg.snail, escD: snailDays(), escN: cfg.snail ? Math.min(12, cfg.snails || 0) : 0, gp: cfg.grow?.p ?? null, gt: cfg.grow?.t ?? null, sky: cfg.sky, wx: wxNow()?.c || '', plant: cfg.plant, ...(mood >= 0 ? {} : (({milk, alg, clear, scrub, drop}) => ({milk, alg, clear, scrub, drop, front: aqua && scrub ? 1 : 0}))(life()))}); } catch {}
   try { $('#b-view').setAttribute('aria-pressed', Scene3D.isWide()); } catch {}
   panel(); insets();
 }
@@ -319,6 +320,7 @@ const ico = i => K.icon(i);
 const bug = c => K.sprite(c);
 function insets() {
   const home = tab === 'cuve' || innerWidth >= 900; $('#say').hidden = !home; $('#chips').hidden = !home; $('#pins').hidden = !explore;
+  if (cadre) { $('#pins').hidden = true; try { Scene3D.insets(0, 0, true); } catch {} return; }
   if (aqua) { $('#pins').hidden = true; try { Scene3D.insets(78, 90, false); } catch {} return; }
   const v = $('#view').getBoundingClientRect(), s = $('#say').getBoundingClientRect();
   try { Scene3D.insets(home ? 126 : 78, home ? v.bottom - s.top : 26, home); } catch {}
@@ -332,14 +334,14 @@ function panel() {
   const feu = cfg.shrimps ? (toxic ? [100, 'Eau dangereuse', "Change 2 à 3 L d'eau maintenant.", 1] : [100, 'Cuve habitée', `${cfg.shrimps} crevettes. Garde NH₄ et NO₂ à zéro.`]) : ok === 4 ? [100, 'Feu vert', 'Tu peux accueillir tes crevettes.'] : ok === 3 && !toxic ? [75, 'Bientôt', 'Il manque une seule condition.'] : [ok * 25, 'Pas encore', `${ok} condition${ok > 1 ? 's' : ''} sur 4 remplie${ok > 1 ? 's' : ''}.`];
   el.innerHTML = `<h2>${cfg.shrimps ? 'Suivi de la cuve' : 'Le cyclage'}</h2>
   <div class="feu px"><i style="--p:${feu[0]}%${feu[3] ? ';--f:#c9382b' : ''}"></i><div><b class="n">${feu[1]}</b><p>${feu[2]}</p></div></div>
-  ${cfg.shrimps ? '' : `<ul class="cond px">${c.map(x => `<li><span class="tick ${x.ok ? 'on' : ''}">${x.ok ? '✓' : ''}</span><span>${x.n}</span><em>${x.d}</em></li>`).join('')}</ul>${ok === 4 ? '<div class="foot"><button class="gel green" data-do="crevettes">Accueillir mes crevettes</button></div>' : ''}`}
+  ${cfg.shrimps ? '' : `<ul class="cond px">${c.map(x => `<li><span class="tick ${x.ok ? 'on' : ''}">${x.ok ? '✓' : ''}</span><span>${x.n}</span><em>${x.d}</em></li>`).join('')}</ul>${ok === 4 ? '<div class="foot"><button class="gel green" data-do="crevettes">Accueillir mes crevettes</button></div>' : ''}${cycleCard()}`}
   ${sonde?.seen ? (l => `<h3>L'eau en direct</h3><div class="feu px"><i style="--p:${l ? Math.min(100, Math.max(6, (l.v - 15) / 15 * 100)) : 0}%${l && l.v > 27 || l && l.v < 21 ? ';--f:#c9382b' : ''}"></i><div><b class="n">${l ? deg(l.v) + ' °C' : 'Silence'}</b><p>${l ? `${verdict('temp', l.v)}, mesuré ${mins(l.t)}.` : `Dernière nouvelle ${mins(Date.parse(sonde.seen))}.`}</p></div></div>` )(live()) : ''}
   <h3>Ce que montre ta cuve</h3>${(m => m.length ? `<ul class="cond px">${m.map(([h, p, k]) => `<li><span>${h}<small class="muted">${p}</small></span>${k === 'frotter' ? '<button class="gel green" id="b-rub">Frotter</button>' : k ? `<button class="gel" data-do="${k}">${k === 'eau' ? 'Changer' : 'Complété'}</button>` : ''}</li>`).join('')}</ul>` : '<p>Rien de spécial pour le moment.</p>')(moods())}<p class="muted" style="margin-top:10px">La cuve suit tes notes. En vrai, les nitrites sont invisibles : seul un test les voit.</p><div class="foot"><button class="gel pale" id="b-moods">Voir toutes ses humeurs</button></div>
   <h3>Entretien</h3><ul class="cond px">${CARE.map(c => { const r = care(c.k), late = r.left <= 0; return `<li><span>${c.n}<small class="${late ? 'v-mid' : 'muted'}">${late ? 'À faire' : `Dans ${r.left} jour${r.left > 1 ? 's' : ''}`}${r.last ? `, dernier ${ago(r.last.t)}${par(r.last)}` : ''}</small></span><button class="gel ${late ? 'green' : 'pale'}" data-do="${c.k}">${c.b}</button></li>`; }).join('')}</ul>
   <h3>Dernières mesures</h3>
   <div class="vals">${Object.entries(P).map(([k, p]) => { const l = lastV(k); return `<button class="px" data-param="${k}" aria-pressed="${k === param}"><small>${p.n}</small><b class="n">${l ? fr(l.v) : '?'}</b><span class="st ${l ? 'v-' + tone(k, l.v) : 'muted'}">${l ? verdict(k, l.v) : 'à tester'}</span></button>`; }).join('')}</div>
   <div class="lcd px" id="lcd"></div><p class="muted" style="margin-top:12px">${P[param].why}</p>
-  <h3>Photos</h3>${photos()}
+  <h3>Photos</h3>${photos()}<div class="acts" style="margin-top:10px">${boss() ? '<button class="gel pale" data-do="plantes">Mes plantes</button>' : ''}<button class="gel pale" data-do="recap">Récap du mois</button></div>
   <h3>Journal</h3><div class="acts"><button class="gel green" data-do="test">Test</button><button class="gel" data-do="eau">Eau</button><button class="gel pale" data-do="note">Note</button></div>
   ${diary().length ? `<ul class="log px">${diary().slice(0, 60).map(entry).join('')}</ul><div class="foot"><button class="gel pale" data-do="copy">Copier mes mesures</button></div>` : '<p class="muted" style="margin-top:12px">Rien de noté pour le moment. Ton premier test apparaîtra ici.</p>'}
   <p class="muted" id="link" style="margin-top:16px"></p>`;
@@ -370,6 +372,7 @@ function carnet() {
   return `<h2>Carnet</h2><p>${cfg.shrimps ? `${cfg.shrimps} crevette${cfg.shrimps > 1 ? 's' : ''}${b ? ` et environ ${b} bébés` : ''}.` : "Ton équipe arrivera après le cyclage. En attendant, tu peux déjà gagner des tampons."}</p>
   ${cfg.shrimps ? `<h3>Repas</h3><div class="feu px" style="margin-top:0"><i style="--p:${Math.min(100, m.w * 34)}%"></i><div style="flex:1"><b class="n">${m.d > 90 ? 'Aucun repas noté' : `Nourries ${ago(meals()[0].t)}`}</b><p>${m.w} repas en 7 jours, 2 ou 3 suffisent.</p></div></div><button class="gel green" data-do="repas">Noter un repas</button>
   <h3>Événements</h3><div class="acts"><button class="gel" data-do="mue">Mue trouvée</button><button class="gel" data-do="naissance">Naissance</button><button class="gel pale" data-do="perte">Perte</button></div>` : ''}
+  ${snailCard()}
   <h3>L'équipe</h3><div class="team">${t.map(e => { const mu = log.filter(x => x.kind === 'mue' && x.who === e.id).length; return `<button class="px" data-crev="${esc(e.id)}">${bug(tint(e.color))}<span><b>${esc(e.name)}</b><small>${since(e.t) < 1 ? "Arrivée aujourd'hui" : `Là depuis ${since(e.t)} j`}<br>${mu} mue${mu > 1 ? 's' : ''}</small></span></button>`; }).join('')}<button class="px void" data-do="${cfg.shrimps ? 'fiche' : 'crevettes'}">${bug('#cdbf9e')}<span><b>${cfg.shrimps ? 'Nouvelle fiche' : '???'}</b><small>${cfg.shrimps ? (free ? `${free} sans nom` : 'Ajouter') : 'Après le cyclage'}</small></span></button></div>
   ${[['Tampons', QUESTS.filter(q => !q.secret)], ['Secrets', QUESTS.filter(q => q.secret)]].map(([t, l], i) => `<h3 ${i ? '' : 'id="q"'}>${t} : ${l.filter(q => cfg.quests?.[q.id]).length} sur ${l.length}</h3>${i ? '<p class="muted" style="margin-bottom:12px">Fouille le salon, et reviens à des heures étranges. Touche un « ? » pour un indice.</p>' : ''}<div class="book px">${l.map(q => cfg.quests?.[q.id] ? `<button data-stamp="${q.id}">${inked(q)}</button>` : `<button class="no" data-stamp="${q.id}">${q.secret ? '?' : q.n}</button>`).join('')}</div>`).join('')}
   <h3>Niveaux : ${FAM.reduce((a, f) => a + (cfg.tiers?.[f.id]?.length || 0), 0)} sur ${FAM.length * 3}</h3><p class="muted" style="margin-bottom:12px">Bronze, argent, or : ces tampons montent en niveau avec le temps.</p>
@@ -399,7 +402,7 @@ async function shrink(file) {
 $('#f-photo').addEventListener('change', async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f || !assets || busy) return;
   let pic = null; try { pic = await shrink(f); } catch { toast("Cette image ne s'ouvre pas, essaie une autre photo"); }
-  if (pic) sendPhoto(pic);
+  const who = picFor; picFor = null; if (pic) who ? portrait(pic) : sendPhoto(pic);
 });
 $('#panel').addEventListener('input', e => { if (e.target.id === 'r-cmp') { cut = +e.target.value; e.target.parentElement.style.setProperty('--x', cut + '%'); } });
 function showPhoto(id) {
@@ -493,7 +496,7 @@ const DO = {
     <ol style="padding-left:20px;margin:0"><li>Débranche la pompe et le chauffage : hors de l'eau, il peut casser.</li><li>Siphonne doucement, sans remuer le sol.</li><li>Prépare l'eau neuve à ${fr(cfg.heat)} °C avec l'AquaSafe.</li><li>Verse lentement, puis rebranche tout.</li></ol>
     ${when('d-eau')}<div class="foot"><button type="button" class="gel green" id="ok-eau">C'est fait</button></div>`); eauUp();
   },
-  photo() { if (!assets) { if (dlg.open) dlg.close(); return toast('Photos indisponibles pour le moment'); } if (busy) return; if (window.EBI_WEB && navigator.mediaDevices?.getUserMedia) return camView(); if (dlg.open) dlg.close(); $('#f-photo').click(); },
+  photo() { picFor = null; if (!assets) { if (dlg.open) dlg.close(); return toast('Photos indisponibles pour le moment'); } if (busy) return; if (window.EBI_WEB && navigator.mediaDevices?.getUserMedia) return camView(); if (dlg.open) dlg.close(); $('#f-photo').click(); },
   quetes() { if (dlg.open) dlg.close(); go('carnet', () => $('#q')?.scrollIntoView()); },
   repas() {
     if (!cfg.shrimps) return open('<h2>Repas</h2><p>Pas encore de crevettes à nourrir. Pendant le cyclage, une toute petite pincée de nourriture tous les 2 ou 3 jours suffit aux bactéries.</p>');
@@ -513,7 +516,7 @@ const DO = {
   perte() { open(`<h2>Une crevette en moins</h2><p>Ça arrive, même aux habitués. Retire-la vite, puis teste NH₄ et NO₂. Si plusieurs meurent en peu de temps, change 2 L d'eau.</p>${team().length ? `<label class="f" for="p-who"><span>Laquelle ?</span><select id="p-who"><option value="">Une sans nom</option>${team().map(e => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join('')}</select></label>` : ''}<div class="foot"><button type="button" class="gel" id="ok-perte">Noter</button><button type="button" class="gel green" data-do="test">Tester l'eau</button></div>`); },
   cloche() {
     const l = todos();
-    open(`<h2>À faire</h2>${l.length ? `<ul class="cond px" style="margin-top:12px">${l.map(x => `<li><span><b${x.bad ? ' class="v-bad"' : ''}>${x.n}</b><small class="muted">${x.p}</small></span><button type="button" class="gel ${x.bad ? 'red' : ''}" data-do="${x.k}">${{test: 'Tester', eau: 'Changer', niveau: 'Complété', filtre: 'Rincée', repas: 'Nourrir', photo: 'Photo', vacances: 'Voir'}[x.k]}</button></li>`).join('')}</ul>` : "<p>Rien en attente. Ebi t'appellera ici quand il y aura quelque chose à faire.</p>"}`);
+    open(`<h2>À faire</h2>${l.length ? `<ul class="cond px" style="margin-top:12px">${l.map(x => `<li><span><b${x.bad ? ' class="v-bad"' : ''}>${x.n}</b><small class="muted">${x.p}</small></span><button type="button" class="gel ${x.bad ? 'red' : ''}" data-do="${x.k}">${{test: 'Tester', eau: 'Changer', niveau: 'Complété', filtre: 'Rincée', repas: 'Nourrir', photo: 'Photo', vacances: 'Voir', reserves: 'Voir'}[x.k]}</button></li>`).join('')}</ul>` : "<p>Rien en attente. Ebi t'appellera ici quand il y aura quelque chose à faire.</p>"}`);
   },
   ask() { chatView(); },
   niveau() { quick('niveau', 'Niveau complété'); },
@@ -523,7 +526,7 @@ const DO = {
     const ok = conds().every(x => x.ok);
     open(`<h2>Accueillir les crevettes</h2>${ok ? '' : `<p class="warn"><b>La cuve n'est pas prête.</b> Regarde les conditions dans Suivi avant d'en acheter.</p>`}
     <ol style="padding-left:20px;margin:8px 0"><li>Éteins la lampe.</li><li>Pose le sachet fermé 15 minutes dans la cuve.</li><li>Verse crevettes et eau dans un petit récipient.</li><li>Ajoute l'eau de ta cuve au goutte-à-goutte, pendant 1 à 2 heures.</li><li>Transfère-les à l'épuisette, sans l'eau du magasin.</li><li>Ne nourris pas le premier jour.</li></ol>
-    <label class="f" for="n-crev"><span>Combien ?</span><input id="n-crev" type="number" inputmode="numeric" min="0" max="60" value="${cfg.shrimps || 8}"></label><div class="foot"><button type="button" class="gel pale" id="ok-crev">Déjà dedans</button><button type="button" class="gel green" data-do="jour">Pas à pas</button></div>`);
+    <label class="f" for="n-crev"><span>Combien ?</span><input id="n-crev" type="number" inputmode="numeric" min="0" max="60" value="${cfg.shrimps || 8}"></label><div class="foot"><button type="button" class="gel pale" id="ok-crev">Déjà dedans</button><button type="button" class="gel green" data-do="jour">Pas à pas</button></div><div class="foot" style="margin-top:9px"><button type="button" class="gel pale" data-do="prep">Ma liste d'avant</button></div>`);
   },
   set() {
     const mate = !!window.EbiCloud?.mate; if (mate) setTimeout(() => form.querySelectorAll('.place,[for=s-start],[for=s-on],[for=s-hours],[for=s-heat],[for=s-l],[for=s-plant],[for=s-esc],[for=s-c0],[for=s-c1],[for=s-c2]').forEach(x => { x.style.display = 'none'; }), 0);
@@ -566,6 +569,7 @@ form.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.v) { const k = b.parentElement.dataset.k, v = +b.dataset.v; $('#in-' + k).value = ''; mark(k, draft[k] === v ? null : v); return; }
   if (b.dataset.do) return DO[b.dataset.do]();
+  if (plusTap(b)) return;
   if (b.dataset.run) return runDo(b.dataset.run, b);
   if (b.dataset.rv) { const v = +b.dataset.rv; $('#rv').value = ''; return runVal(RUN.v[stepsOf(RUN)[RUN.i].k] === v ? null : v); }
   if (b.dataset.rq) { b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true'); SFX.blip(); $('#ok-guide').disabled = !form.querySelector('[data-rq][aria-pressed=true]'); return; }
@@ -877,7 +881,7 @@ async function filmView(all) {
 /* ---------- météo, déposée une fois par jour par la veille du soir ---------- */
 let sky = null; const WX = {clear: 'grand ciel bleu', partly: 'quelques nuages', cloudy: 'ciel couvert', fog: 'brouillard', drizzle: 'bruine', rain: 'pluie', sleet: 'neige fondue', snow: 'neige', storm: 'orage'};
 const wxNow = () => { const h = new Date().getHours(), d = h < 7 ? sky?.days?.[iso(Date.now() - DAY)] : sky?.days?.[iso(Date.now())]; if (!d) return null; return {c: h >= 19 || h < 7 ? d.n || d.c : d.c, hi: d.hi, lo: d.lo}; };
-const toolbox = () => `<h2>Modes</h2><div class="opts" style="margin-bottom:30px">${[['guide1', 'Tests pas à pas', 'Les gouttes et les minuteurs'], ['souci', 'Un problème ?', 'Quoi faire, dans l\'ordre'], [cfg.shrimps ? 'jour' : 'crevettes', 'Le jour des crevettes', 'Les accueillir sans les brusquer'], ['vacances', 'Vacances', 'Avant de partir, et la fiche à donner']].map(([k, a, b]) => `<button class="px" data-do="${k}">${a}<small>${b}</small></button>`).join('')}</div>`;
+const toolbox = () => `<h2>Modes</h2><div class="opts" style="margin-bottom:30px">${[['guide1', 'Tests pas à pas', 'Les gouttes et les minuteurs'], ['souci', 'Un problème ?', 'Quoi faire, dans l\'ordre'], [cfg.shrimps ? 'jour' : 'crevettes', 'Le jour des crevettes', 'Les accueillir sans les brusquer'], [...(cfg.shrimps ? [] : [['prep', 'Préparer le jour J', 'Ce qu\'il faut avoir avant d\'acheter']]), 'x'][0], ['vacances', 'Vacances', 'Avant de partir, et la fiche à donner'], ['reserves', 'Mes réserves', 'Réactifs, AquaSafe, filament'], ['atelier', 'Mon atelier', 'Tes fabrications, étape par étape'], ['recap', 'Récap du mois', 'Une carte à partager'], ['cadre', 'Mode cadre', 'Un vieux téléphone à côté de la cuve']].filter(x => x !== 'x').map(([k, a, b]) => `<button class="px" data-do="${k}">${a}<small>${b}</small></button>`).join('')}</div>`;
 
 /* ---------- fiches de la cuve ---------- */
 const plantTxt = () => cfg.plant === 'anubias' ? "Son rhizome, la tige épaisse et horizontale, ne doit jamais être enterré : il pourrirait. Coince-le sur un bois ou pose-le sur le sol. Elle pousse lentement." : cfg.plant === 'echinodorus' ? "Ses racines vont dans le sol, le cœur reste à l'air libre. Elle devient vite grande pour 12 L : coupe les feuilles extérieures à la base." : "Regarde sa base. Une tige épaisse et horizontale : c'est un Anubias, ne l'enterre pas. Des feuilles en rosette qui sortent du sol : c'est un Echinodorus, ses racines s'enterrent.";
@@ -970,6 +974,7 @@ function info(k) {
   if (/^chat\d/.test(k)) { const n = +k[4]; try { if (!Scene3D.pet(n)) return; } catch { return; } if (rapid(k, 4000) >= 4) { taps[k] = []; try { Scene3D.zoomies(n); } catch {} SFX.miaou(); toast(`${catN(n)} part en folie !`, 2600); return found('folie'); } SFX.purr(); toast(`${catN(n)} ronronne`, 1600); if (Date.now() - (petAt[n] || 0) > 6000) { petAt[n] = Date.now(); setCfg({pets: (cfg.pets || 0) + 1, petted: {...cfg.petted, [n]: 1}}); } return; }
   if (k !== 'fenetre') try { if (Scene3D.level() > 0 && cfg.place === 'salon' && tab === 'cuve' && k !== 'mascotte' && !(aqua && k === 'escargot')) { Scene3D.view(0); SFX.pick(); $('#b-view').setAttribute('aria-pressed', false); return; } } catch {}
   if (k === 'fenetre') { const w = wxNow(); SFX.pick(); return toast(w ? `Dehors : ${WX[w.c] || w.c}, ${Math.round(w.lo)} à ${Math.round(w.hi)} °C` : window.EBI_WEB ? 'Pas de météo pour le moment' : 'La météo arrive chaque soir', 3000); }
+  if (k === 'escargot' && cfg.snail) { SFX.pick(); return DO.jackson(); }
   const i = INFO[k]; if (!i) return; try { Scene3D.face(k); } catch {}
   const act = k === 'thermo' || k === 'sol' ? 'test' : k === 'chauffage' ? 'eau' : k === 'pompe' ? 'niveau' : k === 'mousse' || k === 'filtre' ? 'filtre' : k === 'lampe' || k === 'plante' ? 'set' : null;
   open(`<h2>${i[0]}</h2><p>${esc(typeof i[2] === 'function' ? i[2]() : i[2])}</p>${act ? `<div class="foot"><button type="button" class="gel" data-do="${act}">${act === 'set' ? 'Régler' : ACT[act]}</button></div>` : ''}`);
@@ -995,6 +1000,152 @@ const G = [
     ...Object.values(P).map(p => [p.n, `<p>${p.why}</p><p class="muted">Idéal : ${fr(p.good[0])} à ${fr(p.good[1])} ${p.u}. Acceptable : ${fr(p.ok[0])} à ${fr(p.ok[1])} ${p.u}.</p>`])]]
 ];
 const guide = () => '<h2>Guide</h2><p class="muted">Des repères pour débuter. En cas de doute, montre tes mesures à un magasin spécialisé.</p>' + G.map(([t, l]) => `<h3>${t}</h3>${l.map(([q, a]) => `<details class="px"><summary>${q}</summary><div>${a}</div></details>`).join('')}`).join('');
+
+/* ---------- météo du cyclage ---------- où en sont les bactéries, d'après les vrais tests ; la durée reste une estimation */
+const boss = () => !window.EbiCloud?.mate; // seul le propriétaire de la cuve change ces réglages
+const SKY = [
+  ['brouillard', 'Brouillard', 'Sans test de nitrites, impossible de voir où tu en es.'],
+  ['nuage', 'Ciel couvert', "Les premières bactéries s'installent. Les nitrites vont monter, c'est normal."],
+  ['orage', 'Orage', "Les nitrites sont là : c'est le passage obligé. Ne fais rien de spécial, attends."],
+  ['eclaircie', 'Éclaircies', 'Les nitrites redescendent. Tes bactéries font le travail !'],
+  ['eclaircie', 'Bientôt le soleil', 'Nitrites à zéro. Il reste à confirmer, sans se presser.'],
+  ['soleil', 'Grand soleil', 'Toutes les conditions sont réunies.']
+];
+function cycle() {
+  const no = series('no2'), l = no[0], peak = Math.max(0, ...no.map(x => x.v)), d = day(), ok = l && level('no2', l.v) === 'ok', n3 = lastV('no3'); let i;
+  if (conds().every(c => c.ok)) return {i: 5, lo: 0, hi: 0, l};
+  if (!l) i = 0; else if (ok) i = peak > .1 || (d > 14 && n3?.v > 0) ? 4 : 1; else i = l.v < peak * .6 ? 3 : 2;
+  const [a, b, mn, mx] = [[22, 42, 7, 14], [22, 42, 10, 21], [22, 42, 7, 21], [22, 36, 3, 14], [22, 30, 2, 7]][i], lo = Math.max(a - d, mn); return {i, lo, hi: Math.max(b - d, mx, lo + 3), l};
+}
+const span = (a, b) => { if (b <= 14) return `${a} à ${b} jours`; const x = Math.max(1, Math.round(a / 7)), y = Math.max(x + 1, Math.round(b / 7)); return `${x} à ${y} semaines`; };
+function cycleSvg() {
+  const W = 340, H = 150, d = day(), D = Math.max(42, d + 7), q = k => [...series(k)].reverse().map(e => ({x: dayOf(e.t), v: e.v})), nh = q('nh4'), no = q('no2'), M = Math.max(1, ...nh.map(p => p.v), ...no.map(p => p.v)) * 1.12;
+  const X = x => 8 + (x - 1) / (D - 1) * (W - 16), Y = v => H - 24 - v / M * (H - 40), f = n => n.toFixed(1), ghost = (c, w) => 'M' + Array.from({length: 43}, (_, i) => { const x = 1 + i * (D - 1) / 42; return `${f(X(x))} ${f(Y(M * .74 * Math.exp(-(((x - c) / w) ** 2))))}`; }).join('L');
+  const line = (p, col) => p.length ? `<path pathLength="1" class="cyl" d="M${p.map(a => `${f(X(a.x))} ${f(Y(a.v))}`).join('L')}" fill="none" stroke="${col}" stroke-width="4"/>` + p.map(a => `<rect x="${f(X(a.x) - 4)}" y="${f(Y(a.v) - 4)}" width="8" height="8" fill="${col}" stroke="#fbf7ec" stroke-width="2"/>`).join('') : '';
+  return `<svg class="cyg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Ammonium et nitrites mesurés depuis la mise en eau"><path d="${ghost(7, 6)}" fill="none" stroke="#e2402a" stroke-width="2" stroke-dasharray="2 5" opacity=".55"/><path d="${ghost(19, 8)}" fill="none" stroke="#1b3a7a" stroke-width="2" stroke-dasharray="2 5" opacity=".55"/><path d="M8 ${H - 23}H${W - 8}" stroke="#1b3a7a" stroke-width="2"/><path d="M${f(X(d))} 6V${H - 23}" stroke="#8a5200" stroke-width="2" stroke-dasharray="4 4"/>${line(nh, '#e2402a')}${line(no, '#1b3a7a')}<g font-family="Jersey 15,Hind,sans-serif" font-size="15" fill="#4d5f86"><text x="8" y="${H - 6}">Jour 1</text><text x="${W - 8}" y="${H - 6}" text-anchor="end">Jour ${D}</text>${d > 7 && d < D - 7 ? `<text x="${f(X(d))}" y="${H - 6}" text-anchor="middle" fill="#8a5200">Aujourd'hui</text>` : ''}</g></svg>`;
+}
+function cycleCard() {
+  const c = cycle(), s = SKY[c.i], old = c.l ? since(c.l.t) : 0;
+  return `<h3>La météo du cyclage</h3><div class="cy px"><div class="cyh"><i>${ico(s[0])}</i><div><b class="n">${s[1]}</b><p>${s[2]}</p></div></div>${c.i < 5 ? `<p class="cye">Encore <b class="n">${span(c.lo, c.hi)}</b>, à peu près</p>` : ''}${cycleSvg()}<p class="cyk"><span style="--c:#e2402a">NH₄</span><span style="--c:#1b3a7a">NO₂</span><span class="dot">allure habituelle</span></p></div>
+  <p class="muted" style="margin-top:8px">${c.i === 0 ? 'Fais un test NO₂ pour avoir une vraie estimation.' : old > 4 ? `Ton dernier test NO₂ date de ${old} jours : refais-en un pour l'affiner.` : "C'est une estimation : chaque cuve a son rythme, et seuls tes tests décident."}</p>${c.i === 0 || old > 2 ? '<button class="gel green" data-do="test" style="margin-top:8px">Noter un test</button>' : ''}`;
+}
+
+/* ---------- réserves ---------- ce qu'il te reste, calculé depuis tes notes */
+const STK = {
+  aquasafe: ['AquaSafe', 'ml', s => log.filter(e => e.kind === 'eau' && e.t > s).reduce((a, e) => a + (+e.ml || 0), 0), 4],
+  ...Object.fromEntries(['nh4', 'no2', 'no3', 'ph', 'gh', 'kh'].map(k => [k, [`Test ${P[k].s}`, 'tests', s => tests().filter(e => e.t > s && e.v?.[k] != null).length, 5]])),
+  repas: ['Nourriture', 'repas', s => log.filter(e => e.kind === 'repas' && e.t > s).length, 5],
+  filament: ['Filament', 'g', () => 0, 150]
+};
+function stockOf(k) { const r = cfg.stock?.[k]; if (!r) return null; const [n, u, use, low] = STK[k], left = Math.max(0, Math.round((r.q - use(r.at)) * 10) / 10), exp = r.exp ? Math.round((midnight(local(r.exp)) - midnight(Date.now())) / DAY) : null; return {k, n, u, left, pct: r.q ? Math.min(100, left / r.q * 100) : 0, low: left <= low, exp, old: exp != null && exp < 0, soon: exp != null && exp >= 0 && exp <= 30}; }
+const stockBad = () => Object.keys(STK).map(stockOf).filter(s => s && (s.low || s.old || s.soon));
+const stockSay = s => s.old ? 'Périmé : ses résultats ne sont plus fiables' : s.low ? (s.left ? `Plus que ${fr(s.left)} ${s.left <= 1 ? s.u.replace(/s$/, '') : s.u}` : 'Il n\'en reste plus') : s.soon ? `Périme dans ${s.exp} jour${s.exp > 1 ? 's' : ''}` : `${fr(s.left)} ${s.u}`;
+
+/* ---------- le jour J ---------- la liste d'avant ; le pas à pas minuté prend la suite */
+const PREP = [["Tests NH₄ et NO₂ à zéro, deux fois", 'À deux jours d\'écart'], ['Un récipient propre de 1 à 2 L', 'Jamais lavé au savon'], ["Un tuyau d'air fin", 'Pour le goutte-à-goutte'], ['Une épuisette fine', 'Les crevettes sont petites'], ['La mousse bleue bien en place', 'Devant la grille, côté gauche'], ['Un peu d\'eau de la cuve au magasin', 'Pour comparer avec la leur'], ['8 à 10 crevettes de la même couleur', 'Les couleurs mélangées donnent des petits bruns'], ['Trois heures devant toi', 'Chats hors de la pièce']];
+
+/* ---------- la vie de Jackson ---------- */
+const snail = () => cfg.snail || 'Escargot', snailDays = () => Math.max(0, since(local(cfg.snailT || '2027-01-01'))), portraits = () => log.filter(e => e.kind === 'portrait' && e.asset);
+const snailAge = () => { const d = snailDays(); return d < 21 ? 'Tout petit' : d < 60 ? 'Jeune' : d < 120 ? 'Bien grand' : 'Le doyen de la cuve'; };
+const SNAIL = (() => { const r = ['....oooo.......', '..oohhoooo..k.k', '.oohddddooo.b.b', '.ohdoooodoo.b.b', 'ooddoddoodoobbb', 'oodododdodobbkb', 'oodooooddoobbbb', '.ooddddoooobbb.', '..oooooooobbbb.', '.bbbbbbbbbbbb..', 'bbbbbbbbbbb....'], c = {o: '#dd9a4c', h: '#f3c585', d: '#a9662c', b: '#e9e0c4', k: '#14203f'}, at = (x, y) => (r[y] || '')[x] || '.'; let s = ''; for (let y = -1; y <= r.length; y++) for (let x = -1; x <= 15; x++) { const p = at(x, y); if (p !== '.') s += `<path d="M${x} ${y}h1v1h-1z" fill="${c[p]}"/>`; else if ([[1, 0], [-1, 0], [0, 1], [0, -1]].some(([i, j]) => at(x + i, y + j) !== '.')) s += `<path d="M${x} ${y}h1v1h-1z" fill="#1b3a7a"/>`; } return `<svg viewBox="-1 -1 17 13" shape-rendering="crispEdges" aria-hidden="true">${s}</svg>`; })();
+const snailCard = () => !cfg.snail ? '' : `<h3>L'habitant de la vitre</h3><div class="team" style="grid-template-columns:1fr"><button class="px" data-do="jackson">${SNAIL}<span><b>${esc(snail())}</b><small>${snailAge()}, là depuis ${snailDays() < 1 ? "aujourd'hui" : `${snailDays()} jour${snailDays() > 1 ? 's' : ''}`}${cfg.snails ? `<br>${cfg.snails} petit${cfg.snails > 1 ? 's' : ''}` : ''}</small></span></button></div>`;
+let picFor = null;
+async function portrait(pic) { busy = true; try { const a = await assets.upload(pic); save({id: uid(), kind: 'portrait', t: Date.now(), asset: a.id, text: `Photo de ${snail()}`}); SFX.save(); toast(`Photo de ${snail()} ajoutée`); } catch (e) { toast(e?.message || "La photo n'a pas pu être envoyée"); } busy = false; DO.jackson(); }
+
+/* ---------- atelier ---------- tes fabrications, étape par étape */
+const SHOP = [
+  {id: 'thermo', n: 'Thermomètre connecté', s: ['Pièces commandées', 'Pièces reçues', 'Câblage fait', 'Programme installé', 'Dans sa boîte'], d: 1, l: [['Le manuel en PDF', 'thermometre/manuel-thermometre-ebi.pdf'], ['Installer le programme', 'thermometre/']]},
+  {id: 'cales', n: 'Cales du plexi', s: ['Dessin validé', 'Mesures prises', "Cale d'essai imprimée", 'Les quatre en place'], d: 1, l: []},
+  {id: 'support', n: "Support d'iPhone", s: ['Mesures prises', 'Dessin validé', 'Imprimé', 'Photo de référence refaite'], d: 0, l: []}
+];
+const shop = () => [...SHOP, ...(cfg.shopX || []).map(x => ({id: x.id, n: x.n, s: ['Idée', 'Dessin', 'Imprimé', 'En place'], d: 1, l: [], mine: 1}))].map(p => ({...p, at: Math.max(cfg.shop?.[p.id] ?? p.d, p.id === 'thermo' && sonde?.seen ? 4 : 0)}));
+
+/* ---------- récap du mois ---------- une carte à partager */
+let recM = null, recFile = null;
+function recData(m) {
+  const a = new Date(m.y, m.m, 1).getTime(), b = new Date(m.y, m.m + 1, 1).getTime(), L = log.filter(e => e.t >= a && e.t < b), n = k => L.filter(e => e.kind === k), pics = shots().filter(e => e.t < b).sort((x, y) => x.t - y.t), inM = pics.filter(e => e.t >= a), last = inM[inM.length - 1], first = pics.filter(e => e.t < a).pop() || inM[0];
+  const no = n('test').filter(e => e.v?.no2 != null).sort((x, y) => x.t - y.t), stamps = Object.entries(cfg.quests || {}).filter(([, t]) => t >= a && t < b).length + Object.values(cfg.tiers || {}).flat().filter(t => t >= a && t < b).length;
+  return {t: new Date(m.y, m.m, 1).toLocaleDateString('fr-FR', {month: 'long', year: 'numeric'}), first: first !== last ? first : null, last, no, stamps, tests: n('test').length, eau: n('eau').reduce((s, e) => s + (+e.l || 0), 0), photos: inM.length, b};
+}
+async function recDraw(c, m) {
+  const x = c.getContext('2d'), W = 1080, H = 1350, d = recData(m), box = (X, Y, w, h, f = '#fbf7ec') => { x.fillStyle = '#122a5c'; x.fillRect(X - 9, Y, w + 18, h); x.fillRect(X, Y - 9, w, h + 18); x.fillStyle = f; x.fillRect(X, Y, w, h); }, txt = (t, X, Y, z, col = '#1b3a7a', al = 'center', fo = '"Jersey 15"') => { x.fillStyle = col; x.textAlign = al; x.textBaseline = 'middle'; x.font = `${z}px ${fo}`; x.fillText(t, X, Y); };
+  try { await document.fonts.load('80px "Jersey 15"'); await document.fonts.load('80px "Dela Gothic One"'); } catch {}
+  x.fillStyle = '#8fc3e6'; x.fillRect(0, 0, W, H); x.fillStyle = '#a9d2ec'; for (let j = 0; j < H; j += 36) for (let i = (j / 36 & 1) * 18; i < W; i += 36) { x.beginPath(); x.arc(i, j, 7, 0, 7); x.fill(); }
+  { const s = .36, all = Object.values(K.LETTERS).flat(), put = (dx, dy, g, col) => { x.fillStyle = col; x.beginPath(); for (const [X, Y, r] of all) { const px = 170 + (X + dx - 468) * s, py = 100 + (Y + dy - 300) * s; x.moveTo(px + (r + g) * s, py); x.arc(px, py, (r + g) * s, 0, 7); } x.fill(); }; for (const n of [3, 2, 1]) { put(n * 7, n * 19, 11, '#122a5c'); put(n * 7, n * 19, 0, '#5fa4d3'); } put(0, 0, 11, '#122a5c'); put(0, 0, 0, '#fbf7ec'); }
+  const T = d.t[0].toUpperCase() + d.t.slice(1); let z = 62; x.font = `${z}px "Dela Gothic One"`; while (x.measureText(T).width > 690 && z > 30) x.font = `${--z}px "Dela Gothic One"`; txt(T, 1020, 84, z, '#122a5c', 'right', '"Dela Gothic One"'); txt(`Jour ${Math.max(1, dayOf(Math.min(Date.now(), d.b - 1)))} de la cuve`, 1020, 148, 44, '#1b3a7a', 'right');
+  const pic = async (e, X, Y, w, h, tag) => { box(X, Y, w, h, '#1b3a7a'); if (e) try { const im = new Image(); im.crossOrigin = 'anonymous'; const u = blob(e); im.src = /^https/.test(u) ? u + '&film=1' : u; await im.decode(); const k = Math.max(w / im.naturalWidth, h / im.naturalHeight), a = w / k, b = h / k; x.drawImage(im, (im.naturalWidth - a) / 2, (im.naturalHeight - b) / 2, a, b, X, Y, w, h); } catch { txt('Photo indisponible', X + w / 2, Y + h / 2, 40, '#c9dcf0'); } if (tag) { x.font = '44px "Jersey 15"'; const q = x.measureText(tag).width + 36; box(X + 18, Y + h - 76, q, 54); txt(tag, X + 18 + q / 2, Y + h - 48, 44); } };
+  if (d.first && d.last) { await pic(d.first, 60, 220, 462, 616, `Jour ${dayOf(d.first.t)}`); await pic(d.last, 558, 220, 462, 616, `Jour ${dayOf(d.last.t)}`); }
+  else if (d.last || d.first) { const e = d.last || d.first; await pic(e, 60, 220, 960, 616, `Jour ${dayOf(e.t)}`); }
+  else { box(60, 220, 960, 616, '#1b3a7a'); txt('Pas encore de photo', 540, 490, 76, '#fbf7ec'); txt('La première sera ton point de départ', 540, 570, 44, '#8fc3e6'); }
+  [[d.tests, d.tests > 1 ? 'tests' : 'test'], [fr(d.eau) + ' L', "d'eau changée"], [d.photos, d.photos > 1 ? 'photos' : 'photo'], [d.stamps, d.stamps > 1 ? 'tampons' : 'tampon']].forEach(([a, b], i) => { const X = 60 + i * 246; box(X, 890, 222, 190); txt(String(a), X + 111, 962, String(a).length > 4 ? 78 : 100); txt(b, X + 111, 1038, b.length > 9 ? 36 : 42, '#4d5f86'); });
+  box(60, 1130, 960, 160, '#1b3a7a'); const no = d.no, l1 = no.length > 1 ? `Nitrites : pic à ${fr(Math.max(...no.map(e => e.v.no2)))}, puis ${fr(no[no.length - 1].v.no2)} mg/L` : no.length ? `Nitrites : ${fr(no[0].v.no2)} mg/L` : cfg.shrimps ? `${cfg.shrimps} crevettes dans la cuve` : 'Cyclage en cours', l2 = [cfg.snail && `${cfg.snail}${cfg.snails ? ` et ${cfg.snails} petit${cfg.snails > 1 ? 's' : ''}` : ''}`, cfg.shrimps && no.length && `${cfg.shrimps} crevettes`].filter(Boolean).join(', ') || 'À suivre le mois prochain !'; txt(l1, 540, 1182, 58, '#fbf7ec'); txt(l2, 540, 1244, 44, '#8fc3e6');
+  return new Promise(z => c.toBlob(b => z(b && new File([b], `ebi-${m.y}-${String(m.m + 1).padStart(2, '0')}.png`, {type: 'image/png'})), 'image/png'));
+}
+
+/* ---------- mode cadre ---------- l'heure, l'eau et la cuve, plein écran */
+let cadre = false, lock = null, cadT = 0;
+const cadSay = () => { const o = $('#cadre'); if (!o || !cadre) return; const n = new Date(), h = n.getHours(), v = live(), a = today(); $('#cad-h').textContent = `${h}:${String(n.getMinutes()).padStart(2, '0')}`; $('#cad-d').textContent = n.toLocaleDateString('fr-FR', {weekday: 'long', day: 'numeric', month: 'long'}); $('#cad-t').textContent = [v ? `${deg(v.v)} °C` : sonde?.seen ? 'Thermomètre muet' : '', `Jour ${day()}`].filter(Boolean).join('  ·  '); $('#cad-a').textContent = a.s === 'ok' ? '' : a.h; $('#cad-a').hidden = a.s === 'ok'; const m = n.getMinutes(); o.style.transform = `translate(${[0, 5, 9, 4][m % 4]}px,${[0, 7, 3, 9][(m >> 2) % 4]}px)`; document.body.classList.toggle('nuit', h >= 23 || h < 7); };
+const cadLock = async () => { try { lock = cadre && !document.hidden ? await navigator.wakeLock?.request('screen') : null; } catch { lock = null; } };
+function cadOn(v) { cadre = v; document.body.classList.toggle('cadre', v); $('#cadre').hidden = !v; $('#cad-x').hidden = true; clearInterval(cadT); if (v) { cadSay(); cadT = setInterval(cadSay, 5000); cadLock(); toast("Touche l'écran pour quitter", 3500); } else { document.body.classList.remove('nuit'); lock?.release?.().catch(() => {}); lock = null; } draw(); }
+document.addEventListener('visibilitychange', () => { if (cadre) cadLock(); });
+document.addEventListener('pointerup', e => { if (!cadre || e.target.id === 'cad-x') return; $('#cad-x').hidden = false; clearTimeout(cadOn.k); cadOn.k = setTimeout(() => { $('#cad-x').hidden = true; }, 4000); });
+$('#cad-x').addEventListener('click', () => { SFX.back(); cadOn(false); });
+
+const TXT = (id, n, v, more = '') => `<label class="f" for="${id}"><span>${n}</span><input id="${id}" value="${esc(v)}" autocomplete="off" ${more}></label>`;
+Object.assign(DO, {
+  reserves(k) {
+    if (STK[k]) { const s = stockOf(k), r = cfg.stock?.[k], [n, u] = STK[k]; draft = {stk: k}; return open(`<h2>${n}</h2><p>${{ml: 'Lis ce qui reste dans la bouteille. Ebi retire la dose à chaque changement d\'eau.', tests: 'Combien de tests restent, à peu près ? La notice ou la boîte te le dit. Ebi en retire un à chaque test noté.', repas: 'À la louche, c\'est suffisant.', g: 'Une bobine neuve fait 1000 g. Après une impression, retire le poids que donne Bambu Studio.'}[u]}</p>${TXT('k-q', `Il me reste (${u})`, s ? fr(s.left) : '', 'inputmode="decimal"')}${u === 'g' ? '' : `<label class="f" for="k-e"><span>Date de péremption<small class="muted" style="display:block">Si elle est indiquée</small></span><input type="date" id="k-e" value="${esc(r?.exp || '')}"></label>`}<div class="foot"><button type="button" class="gel pale" data-do="reserves">Retour</button><button type="button" class="gel green" data-plus="stock">Enregistrer</button></div>${r ? '<p style="margin-top:12px"><button type="button" class="x" data-plus="unstock">Ne plus suivre</button></p>' : ''}`); }
+    open(`<h2>Mes réserves</h2><p class="muted">${boss() ? 'Note une fois ce que tu as. Ensuite, Ebi compte tout seul avec tes tests et tes changements d\'eau.' : 'Calculées avec les notes de la cuve.'}</p><ul class="cond px" style="margin-top:12px">${Object.keys(STK).map(k => { const s = stockOf(k); return `<li><span>${STK[k][0]}<small class="${s && (s.low || s.old || s.soon) ? 'v-mid' : 'muted'}">${s ? stockSay(s) : 'Pas suivi'}</small>${s ? `<i class="lv" style="--w:${Math.max(3, s.pct)}%;--c:${s.low || s.old ? '#e2402a' : '#1b3a7a'}"></i>` : ''}</span>${boss() ? `<button type="button" class="gel ${s ? 'pale' : ''}" data-stk="${k}">${s ? 'Modifier' : 'Ajouter'}</button>` : ''}</li>`; }).join('')}</ul>`);
+  },
+  prep() {
+    const t = cfg.prep || {}, n = PREP.filter((_, i) => t[i]).length, ok = conds().every(c => c.ok);
+    open(`<h2>Préparer le jour J</h2><p class="muted">${n} sur ${PREP.length}. ${ok ? 'Les conditions du Suivi sont réunies.' : "La cuve n'est pas encore prête : prépare, mais n'achète pas."}</p><div class="opts cases">${PREP.map(([a, b], i) => `<button type="button" class="px" data-prep="${i}" aria-pressed="${!!t[i]}">${a}<small>${b}</small></button>`).join('')}</div><div class="foot"><button type="button" class="gel ${ok && n === PREP.length ? 'green' : 'pale'}" data-do="jour">Lancer le pas à pas</button></div>`);
+  },
+  jackson() {
+    const p = portraits(), n = cfg.snails || 0;
+    open(`<h2>${esc(snail())}</h2><div class="sna">${SNAIL}</div><div class="big"><div class="px"><b class="n">${snailDays()}</b>jour${snailDays() > 1 ? 's' : ''} avec toi</div><div class="px"><b class="n">${n}</b>petit${n > 1 ? 's' : ''} vu${n > 1 ? 's' : ''}</div></div><p>${snailAge()}. Il broute les algues et les restes, sans embêter les crevettes. Dans la cuve 3D, il grandit avec le temps.</p>
+    ${boss() ? `<div class="foot"><button type="button" class="gel pale" data-plus="less" ${n ? '' : 'disabled'} style="flex:0 1 84px">− 1</button><button type="button" class="gel green" data-plus="more">J'ai vu un petit</button></div>` : ''}${n >= 8 ? '<p class="warn" style="margin-top:10px">Ça commence à faire du monde : nourris moins, et retire-en à la main si besoin.</p>' : ''}
+    ${p.length ? `<div class="strip" style="margin-top:14px">${p.map(e => `<button type="button" data-por="${esc(e.id)}" aria-label="${esc(snail())}, ${nice(e.t)}"><img src="${blob(e)}" alt="" loading="lazy"><small>${nice(e.t)}</small></button>`).join('')}</div>` : ''}<div class="foot">${assets ? '<button type="button" class="gel" data-plus="portrait">Ajouter sa photo</button>' : ''}<button type="button" class="gel pale" data-plus="voir">Le voir</button></div>${boss() ? `<p class="muted" style="margin-top:12px">Son nom se change dans les réglages.</p>` : ''}`);
+  },
+  plantes() {
+    setTab('cuve'); const auto = Math.round(Math.min(1, day() / 90) * 100), g = cfg.grow || {p: auto, t: auto};
+    open(`<h2>Mes plantes</h2><p>Compare avec ta vraie cuve et règle la taille. Le décor suit ton doigt.</p><label for="g-p" style="display:block;margin-top:12px">Plante de fond</label><input type="range" id="g-p" min="0" max="100" value="${g.p}"><label for="g-t">Gazon</label><input type="range" id="g-t" min="0" max="100" value="${g.t}"><div class="foot"><button type="button" class="gel pale" data-plus="auto">Automatique</button><button type="button" class="gel green" data-plus="grow">Garder</button></div><p class="muted" style="margin-top:10px">En automatique, elles poussent avec l'âge de la cuve.</p>`);
+  },
+  async recap(m) {
+    const n = new Date(), now = {y: n.getFullYear(), m: n.getMonth()}; recM = m?.y ? m : now; const cur = recM.y === now.y && recM.m === now.m, s0 = new Date(local(cfg.start)), first = recM.y * 12 + recM.m <= s0.getFullYear() * 12 + s0.getMonth(); recFile = null;
+    open(`<h2>Récap du mois</h2><canvas id="rc" width="1080" height="1350" role="img" aria-label="La carte du mois, avec photos et chiffres"></canvas><div class="foot"><button type="button" class="gel pale" data-plus="before" ${first ? 'disabled' : ''}>Avant</button><button type="button" class="gel pale" data-plus="after" ${cur ? 'disabled' : ''}>Après</button></div><div class="foot" style="margin-top:9px"><button type="button" class="gel green" data-plus="share" disabled>Partager la carte</button></div>`);
+    const c = $('#rc'); try { const f = await recDraw(c, recM); if (c.isConnected && f) { recFile = f; form.querySelector('[data-plus=share]').disabled = false; } } catch (e) { console.error(e); toast("La carte n'a pas pu être créée"); }
+  },
+  atelier() {
+    open(`<h2>Mon atelier</h2><p class="muted">${boss() ? 'Touche une étape quand elle est faite.' : 'Les fabrications en cours.'}</p>${shop().map(p => `<div class="shop px"><div class="shh"><b class="n">${esc(p.n)}</b><span>${p.at >= p.s.length ? 'Fini !' : `${p.at} sur ${p.s.length}`}</span></div><div class="opts cases">${p.s.map((s, i) => `<button type="button" data-shop="${esc(p.id)}" data-at="${i + 1}" aria-pressed="${i < p.at}" ${boss() ? '' : 'disabled'}>${s}</button>`).join('')}</div>${window.EBI_WEB ? p.l.map(([a, u]) => `<a class="lnk" href="${u}" target="_blank" rel="noopener">${a}</a>`).join('') : ''}${p.mine && boss() ? `<button type="button" class="x" data-plus="rmshop" data-id="${esc(p.id)}">Retirer</button>` : ''}</div>`).join('')}${boss() ? `${TXT('sh-n', 'Nouvelle idée', '', 'maxlength="32" placeholder="Porte-fioles…"')}<div class="foot"><button type="button" class="gel" data-plus="addshop">Ajouter</button></div>` : ''}`);
+  },
+  cadre() { if (dlg.open) dlg.close(); setTab('cuve'); if (explore) $('#b-explore').click(); cadOn(true); }
+});
+function plusDo(a, b) {
+  const st = (k, v) => { const s = {...cfg.stock}; if (v) s[k] = v; else delete s[k]; setCfg({stock: s}); DO.reserves(); };
+  if (a === 'stock') { const q = parseFloat($('#k-q').value.replace(',', '.')); if (!(q >= 0 && q <= 99999)) { $('#k-q').focus(); return toast('Écris une quantité'); } SFX.save(); return st(draft.stk, {q, at: Date.now(), ...($('#k-e')?.value ? {exp: $('#k-e').value} : {})}); }
+  if (a === 'unstock') return st(draft.stk, null);
+  if (a === 'more' || a === 'less') { const n = Math.max(0, Math.min(99, (cfg.snails || 0) + (a === 'more' ? 1 : -1))); setCfg({snails: n}); a === 'more' ? SFX.coin() : SFX.blip(); return DO.jackson(); }
+  if (a === 'portrait') { picFor = 'snail'; return $('#f-photo').click(); }
+  if (a === 'voir') { dlg.close(); setTab('cuve'); return aquaView(true); }
+  if (a === 'auto' || a === 'grow') { const g = a === 'grow' ? {p: +$('#g-p').value, t: +$('#g-t').value} : null; setCfg({grow: g}); dlg.close(); SFX.save(); return toast(g ? 'Tes plantes sont à jour' : 'Elles poussent toutes seules'); }
+  if (a === 'before' || a === 'after') { const d = new Date(recM.y, recM.m + (a === 'after' ? 1 : -1), 1); return DO.recap({y: d.getFullYear(), m: d.getMonth()}); }
+  if (a === 'share') { if (!recFile) return; if (navigator.canShare?.({files: [recFile]})) return void navigator.share({files: [recFile]}).catch(() => {}); const l = document.createElement('a'); l.href = URL.createObjectURL(recFile); l.download = recFile.name; return l.click(); }
+  if (a === 'addshop') { const n = $('#sh-n').value.trim(); if (!n) return $('#sh-n').focus(); setCfg({shopX: [...(cfg.shopX || []), {id: 'x' + uid(), n}].slice(-12)}); SFX.save(); return DO.atelier(); }
+  if (a === 'rmshop') { if (b.textContent !== 'Confirmer') { b.textContent = 'Confirmer'; return; } setCfg({shopX: (cfg.shopX || []).filter(x => x.id !== b.dataset.id)}); return DO.atelier(); }
+  if (a === 'rmpor') { if (b.textContent !== 'Confirmer') { b.textContent = 'Confirmer'; return; } drop(b.dataset.id); return DO.jackson(); }
+}
+function plusTap(b) {
+  const y = dlg.scrollTop, back = f => { f(); dlg.scrollTop = y; };
+  if (b.dataset.plus) plusDo(b.dataset.plus, b);
+  else if (b.dataset.stk) DO.reserves(b.dataset.stk);
+  else if (b.dataset.prep) { const i = b.dataset.prep, p = {...cfg.prep}; if (p[i]) delete p[i]; else p[i] = 1; SFX.blip(); setCfg({prep: p}); back(() => DO.prep()); }
+  else if (b.dataset.shop) { const p = shop().find(x => x.id === b.dataset.shop), n = +b.dataset.at, v = p.at === n ? n - 1 : n; setCfg({shop: {...cfg.shop, [p.id]: v}}); v === p.s.length ? SFX.quest() : SFX.blip(); back(() => DO.atelier()); }
+  else if (b.dataset.por) { const e = portraits().find(x => x.id === b.dataset.por); if (e) open(`<h2>${nice(e.t)}</h2><img src="${blob(e)}" alt="${esc(snail())}" style="display:block;width:100%;max-height:52vh;object-fit:contain;margin-top:12px"><div class="foot"><button type="button" class="gel" data-do="jackson">Retour</button><button type="button" class="gel pale" data-plus="rmpor" data-id="${esc(e.id)}">Supprimer</button></div>`); }
+  else return false;
+  return true;
+}
+form.addEventListener('input', e => { if (e.target.id === 'g-p' || e.target.id === 'g-t') try { Scene3D.set({gp: +$('#g-p').value, gt: +$('#g-t').value}); } catch {} });
 
 /* ---------- interactions ---------- */
 const TABS = ['cuve', 'suivi', 'carnet', 'guide'];
@@ -1034,7 +1185,7 @@ try {
 if (window.EbiCloud) addEventListener('load', () => EbiCloud.ready.then(() => { const c = /^#code=([A-Z0-9-]{8,9})$/i.exec(location.hash)?.[1]; if (c && !EbiCloud.on) setTimeout(() => teamView('join', c), 2600); }));
 const start = d => { if (TABS.includes(d?.tab)) tab = d.tab; setTab(tab);
   const open = () => { try { Scene3D.intro(); } catch {} K.wipe(() => { $('#splash')?.remove(); setTimeout(draw, matchMedia('(prefers-reduced-motion:reduce)').matches ? 0 : 1700); }); };
-  setTimeout(open, 650); if (d?.draft) { DO.test(); for (const k in d.draft) mark(k, d.draft[k]); } };
+  setTimeout(open, 650); if (location.hash === '#cadre') setTimeout(() => DO.cadre(), 3600); if (d?.draft) { DO.test(); for (const k in d.draft) mark(k, d.draft[k]); } };
 window.claude?.hot?.snapshot?.(() => ({tab, draft: dlg.open && $('#ok-test') ? draft : null}));
 if (window.claude?.hot?.ready) window.claude.hot.ready(start); else start(window.claude?.hot?.data ?? {});
 form.addEventListener('keydown', e => { if (e.key === 'Enter' && /^cl-[mp]$/.test(e.target.id)) { e.preventDefault(); $('#cl-go').click(); } if (e.key === 'Enter' && e.target.id === 'q-ask') { e.preventDefault(); ask(e.target.value); } });

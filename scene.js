@@ -5,7 +5,7 @@ window.Scene3D = (() => {
   let R, scene, cam, canvas, W = 1, H = 1, insT = 0, insB = 0;
   let yaw = -.42, pitch = .2, zoom = 1, vy = 0, yawTo = null, idle = 0;
   let onPick = () => {}, onFrame = () => {};
-  const V = () => new T.Vector3(), picks = [], anchors = {}, S = {day: 1, status: 'unknown', light: true, shrimps: 0, plant: 'inconnue', drop: 0, colors: [], babies: 0, decor: [], look: 'peint', sky: 'heure', place: 'salon', cats: true, wx: '', milk: 0, alg: 0, clear: 0, scrub: 0, esc: false};
+  const V = () => new T.Vector3(), picks = [], anchors = {}, S = {day: 1, status: 'unknown', light: true, shrimps: 0, plant: 'inconnue', drop: 0, colors: [], babies: 0, decor: [], look: 'peint', sky: 'heure', place: 'salon', cats: true, wx: '', milk: 0, alg: 0, clear: 0, scrub: 0, esc: false, escD: 0, escN: 0, gp: null, gt: null};
   let SAL = null, wide = 0, wideTo = 0; const MID = .09; let cl = 0, clTo = 0, fol = 0;
   const L = {}, clamp = (v, a, b) => Math.min(b, Math.max(a, v));
   const rnd = (s => () => (s = (s * 16807) % 2147483647) / 2147483647)(4242);
@@ -196,7 +196,7 @@ window.Scene3D = (() => {
     L.bub = []; const bt = tex(32, (c, n) => { c.strokeStyle = 'rgba(255,255,255,.95)'; c.lineWidth = 2.5; c.beginPath(); c.arc(16, 16, 12, 0, 7); c.fillStyle = 'rgba(190,240,255,.35)'; c.fill(); c.stroke(); c.fillStyle = '#fff'; c.beginPath(); c.arc(11, 11, 3.2, 0, 7); c.fill(); });
     L.bubM = new T.SpriteMaterial({map: bt, depthWrite: false});
     for (let i = 0; i < 26; i++) { const s = new T.Sprite(L.bubM); s.userData = {x: i < 16 ? 7 + rnd() * 2.5 - 1.5 : -8 + rnd() * 16, z: i < 16 ? -7 + rnd() * 4 : -6 + rnd() * 13, y: rnd() * 20, v: 3 + rnd() * 4, r: .16 + rnd() * .34}; s.scale.setScalar(s.userData.r * 1.6); s.renderOrder = 4; g.add(s); L.bub.push(s); }
-    L.shrimps = new T.Group(); g.add(L.shrimps); L.esc = snail(); g.add(L.esc); anchors.escargot = [0, 0, 9.6];
+    L.shrimps = new T.Group(); g.add(L.shrimps); L.esc = snail(); g.add(L.esc); L.escB = []; L.escG = g; anchors.escargot = [0, 0, 9.6];
   }
 
   const leafGeo = (w, h, bend) => {
@@ -230,22 +230,26 @@ window.Scene3D = (() => {
   function snail() {
     const o = new T.Group(), b = new T.Group(), sp = new T.SphereGeometry(1, 16, 12), foot = mat(0xe9e0c4, null, {emissive: 0x2a281e}), sh = mat(0xdd9a4c, null, {emissive: 0x3a2208}), dark = mat(0xa9662c, null, {emissive: 0x241204}), eye = new T.MeshBasicMaterial({color: 0x14203f});
     const E = (m, x, y, z, a, c, d) => { const q = mesh(sp, m, x, y, z); q.scale.set(a, c, d); b.add(q); return q; };
-    L.escF = E(foot, .1, 0, 0, 1.05, .36, .2); E(foot, .95, 0, -.08, .36, .34, .24);
-    E(sh, -.25, .2, -.75, .95, .74, .7); E(sh, -.98, .5, -.8, .5, .46, .44); E(dark, -1.36, .68, -.82, .25, .23, .23);
+    const pf = E(foot, .1, 0, 0, 1.05, .36, .2); E(foot, .95, 0, -.08, .36, .34, .24);
+    const ps = E(sh, -.25, .2, -.75, .95, .74, .7); E(sh, -.98, .5, -.8, .5, .46, .44); E(dark, -1.36, .68, -.82, .25, .23, .23);
     for (const [x, y, r, t] of [[-.72, .4, .56, .05], [-1.14, .58, .36, .045]]) { const q = mesh(new T.TorusGeometry(r, t, 5, 20), dark, x, y, -.78); q.rotation.set(0, Math.PI / 2, 0); q.rotation.order = 'ZYX'; q.rotation.z = -.44; b.add(q); }
-    L.escT = [-1, 1].map(k => { const q = mesh(new T.CylinderGeometry(.03, .065, .75, 6), foot, 1.45, k * .3, -.1); q.rotation.z = -Math.PI / 2 + k * .42; b.add(q); E(eye, 1.12, k * .17, .13, .07, .07, .06); return q; });
-    o.add(b, mesh(new T.SphereGeometry(1.9, 8, 6), new T.MeshBasicMaterial({visible: false}), 0, 0, -.3, 'escargot')); L.escB = b; o.scale.setScalar(.85); o.position.set(-5.5, 15, 9.62); o.rotation.z = .6; o.userData = {tx: 4, ty: 19, wait: 2}; return o;
+    const pt = [-1, 1].map(k => { const q = mesh(new T.CylinderGeometry(.03, .065, .75, 6), foot, 1.45, k * .3, -.1); q.rotation.z = -Math.PI / 2 + k * .42; b.add(q); E(eye, 1.12, k * .17, .13, .07, .07, .06); return q; });
+    o.add(b, mesh(new T.SphereGeometry(1.9, 8, 6), new T.MeshBasicMaterial({visible: false}), 0, 0, -.3, 'escargot')); o.scale.setScalar(.85); o.position.set(-5.5, 15, 9.62); o.rotation.z = .6; o.userData = {tx: 4, ty: 19, wait: 2, pf, ps, pt}; return o;
   }
-  function crawl(dt) {
-    const o = L.esc, u = o.userData, p = o.position, top = 23.4 - S.drop; if (p.y > top) p.y = top;
+  function brood() { // les petits : même modèle, en plus petit, chacun son coin de vitre
+    while (L.escB.length < S.escN) { const o = snail(), r = Math.random; o.position.set(-7 + r() * 14, 8 + r() * 13, 9.66); o.rotation.z = r() * 6; Object.assign(o.userData, {tx: -8 + r() * 16, ty: 8 + r() * 14, wait: r() * 8, k: .24 + r() * .14}); o.scale.setScalar(o.userData.k); L.escG.add(o); L.escB.push(o); }
+    L.escB.forEach((o, i) => { o.visible = S.esc && i < S.escN; }); L.esc.scale.setScalar(.72 + .5 * Math.min(1, S.escD / 120));
+  }
+  function crawl(o, dt) {
+    const u = o.userData, p = o.position, top = 23.4 - S.drop; if (p.y > top) p.y = top;
     const dx = u.tx - p.x, dy = Math.min(u.ty, top) - p.y, d = Math.hypot(dx, dy);
     if (!calm) {
       if (u.wait > 0) u.wait -= dt;
       else if (d < .25) { u.wait = 3 + Math.random() * 9; u.tx = -8 + Math.random() * 16; u.ty = 7.5 + Math.random() * 15.5; }
-      else { const a = Math.atan2(dy, dx) - o.rotation.z, t = Math.atan2(Math.sin(a), Math.cos(a)), v = .38 * (1 + .35 * Math.sin(tm * 2.2)); o.rotation.z += Math.max(-.5, Math.min(.5, t)) * Math.min(1, dt * 1.2); if (Math.abs(t) < 1.2) { p.x = clamp(p.x + Math.cos(o.rotation.z) * v * dt, -8.6, 8.6); p.y = clamp(p.y + Math.sin(o.rotation.z) * v * dt, 7, top); } }
-      const go = u.wait > 0 ? .25 : 1; L.escF.scale.x = 1.05 + Math.sin(tm * 2.2) * .07 * go; L.escB.children[2].position.x = -.25 + Math.sin(tm * 2.2 + .8) * .05 * go; L.escT.forEach((q, i) => { q.rotation.z = -Math.PI / 2 + (i ? .42 : -.42) + Math.sin(tm * .9 + i * 2) * .16; });
+      else { const a = Math.atan2(dy, dx) - o.rotation.z, t = Math.atan2(Math.sin(a), Math.cos(a)), v = .38 * (u.k ? .6 : 1) * (1 + .35 * Math.sin(tm * 2.2)); o.rotation.z += Math.max(-.5, Math.min(.5, t)) * Math.min(1, dt * 1.2); if (Math.abs(t) < 1.2) { p.x = clamp(p.x + Math.cos(o.rotation.z) * v * dt, -8.6, 8.6); p.y = clamp(p.y + Math.sin(o.rotation.z) * v * dt, 7, top); } }
+      const go = u.wait > 0 ? .25 : 1; u.pf.scale.x = 1.05 + Math.sin(tm * 2.2) * .07 * go; u.ps.position.x = -.25 + Math.sin(tm * 2.2 + .8) * .05 * go; u.pt.forEach((q, i) => { q.rotation.z = -Math.PI / 2 + (i ? .42 : -.42) + Math.sin(tm * .9 + i * 2) * .16; });
     }
-    anchors.escargot[0] = p.x; anchors.escargot[1] = p.y + 1;
+    if (o === L.esc) anchors.escargot[0] = p.x, anchors.escargot[1] = p.y + 1;
   }
   /* logo en volume pour l'ouverture : des tubes ronds, une crevette en guise de e */
   function logo3d() {
@@ -295,7 +299,7 @@ window.Scene3D = (() => {
     else { L.hemi.groundColor.set(0x9fe6c0); PU.l1.value.set(0); PU.l2.value.set(0); PU.l3.value.set(0); L.lampL.intensity = 0; L.sunIn.distance = 60; scene.background = null; L.skyM.visible = true; scene.fog.near = 130; scene.fog.far = 520; PU.fog.value.set(130, 390); }
     const g = clamp(S.day / 90, 0, 1), [c, o] = LOOK[S.status] || LOOK.unknown;
     L.wc = new T.Color(c); L.wo = o + (S.light ? 0 : (1 - (L.day ?? 1)) * .12); const dim = S.light ? 0 : 1 - (L.day ?? 1); if (dim) L.wc.lerp(new T.Color(0x0b4fae), dim * .5);
-    L.plant.scale.setScalar(1 + g * .3); L.tuft.count = 200 + g * 440 | 0; const pe = S.look !== '64'; if (L.post) L.post.uniforms.m.value = Math.max(0, LOOKS.indexOf(S.look)); if (L.paints) { L.tuftP.geometry.setDrawRange(0, L.tuft.count * 9); [...L.paints, ...L.catP].forEach(o => { o.visible = pe; }); L.motes.forEach(o => { o.visible = pe; }); } if (L.lk !== pe) { L.lk = pe; if (L.rt) resize(); } L.rays.visible = S.light || L.day > .5; L.ledM.color.set(S.light ? 0xfffff0 : 0x5b7688);
+    L.plant.scale.setScalar(S.gp == null ? 1 + g * .3 : .72 + S.gp / 100 * .83); L.tuft.count = S.gt == null ? 200 + g * 440 | 0 : 70 + S.gt / 100 * 570 | 0; brood(); const pe = S.look !== '64'; if (L.post) L.post.uniforms.m.value = Math.max(0, LOOKS.indexOf(S.look)); if (L.paints) { L.tuftP.geometry.setDrawRange(0, L.tuft.count * 9); [...L.paints, ...L.catP].forEach(o => { o.visible = pe; }); L.motes.forEach(o => { o.visible = pe; }); } if (L.lk !== pe) { L.lk = pe; if (L.rt) resize(); } L.rays.visible = S.light || L.day > .5; L.ledM.color.set(S.light ? 0xfffff0 : 0x5b7688);
     L.sunIn.intensity = S.light ? .45 : (L.day ?? 1) * .4; population(); decor(); L.masB.visible = !S.shrimps;
     const mk = S.milk; if (mk) { L.wc.lerp(new T.Color(0xdcd9b4), mk * .8); L.wo += mk * .5; } if (S.clear) L.wo *= 1 - S.clear * .45;
     L.haze.forEach(o => { o.visible = mk > .02; }); L.glint.forEach(o => { o.visible = S.clear > .3 && mk < .05; }); algae(); L.algG.visible = S.alg > 0; L.algS.forEach(o => { o.visible = S.alg > 0; });
@@ -420,7 +424,7 @@ window.Scene3D = (() => {
       L.rays.children.forEach((r, i) => { r.material.opacity = (.26 + Math.sin(tm * .9 + i * 2) * .1) * (1 - S.milk * .8) * (1 + S.clear * .7); });
     }
     for (const s of L.bub) { const u = s.userData; if (!calm) u.y += u.v * dt; if (u.y > 25.3 - S.drop) u.y = u.x > 5 ? 17 + rnd() * 5 : soilY(u.x, u.z); s.position.set(u.x + Math.sin(tm * 2 + u.r * 9) * .3, u.y, u.z); }
-    L.esc.visible = S.esc; if (S.esc) crawl(dt);
+    L.esc.visible = S.esc; if (S.esc) { crawl(L.esc, dt); for (const o of L.escB) if (o.visible) crawl(o, dt); }
     for (const s of L.shrimps.children) {
       const u = s.userData, dx = u.tx - s.position.x, dz = u.tz - s.position.z, d = Math.hypot(dx, dz);
       if (calm) continue;
