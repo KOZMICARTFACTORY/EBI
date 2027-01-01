@@ -5,7 +5,7 @@ window.Scene3D = (() => {
   let R, scene, cam, canvas, W = 1, H = 1, insT = 0, insB = 0;
   let yaw = -.42, pitch = .2, zoom = 1, vy = 0, yawTo = null, idle = 0;
   let onPick = () => {}, onFrame = () => {};
-  const V = () => new T.Vector3(), picks = [], anchors = {}, S = {day: 1, status: 'unknown', light: true, shrimps: 0, plant: 'inconnue', drop: 0, colors: [], babies: 0, decor: [], look: 'peint', sky: 'heure', place: 'salon', cats: true, wx: ''};
+  const V = () => new T.Vector3(), picks = [], anchors = {}, S = {day: 1, status: 'unknown', light: true, shrimps: 0, plant: 'inconnue', drop: 0, colors: [], babies: 0, decor: [], look: 'peint', sky: 'heure', place: 'salon', cats: true, wx: '', milk: 0, alg: 0, clear: 0, scrub: 0};
   let SAL = null, wide = 0, wideTo = 0; const MID = .09; let cl = 0, clTo = 0, fol = 0;
   const L = {}, clamp = (v, a, b) => Math.min(b, Math.max(a, v));
   const rnd = (s => () => (s = (s * 16807) % 2147483647) / 2147483647)(4242);
@@ -176,6 +176,16 @@ window.Scene3D = (() => {
     const crisp = o => { o.userData.paint = true; return o; }, em = new T.MeshBasicMaterial({color: 0xbfe0e4, transparent: true, opacity: .8}); [-10.6, 10.6].forEach(x => { g.add(box(.3, 27.5, .3, em, x, 15.2, -15.1), box(.22, 27.5, .22, em, x * .985, 15.2, -9.8), crisp(box(.7, 27, .7, mat(0x9a9da2), x * 1.025, 15.4, 10.4)), crisp(box(1.8, 1, 1.6, ink, x * 1.02, 29.2, 10.4))); g.add(box(.2, .2, 25, em, x, 28.8, -2.5)); }); g.add(box(21, .2, .2, em, 0, 28.8, 10.1));
     const lid = new T.MeshBasicMaterial({color: 0xdfe8ff, transparent: true, opacity: .16, depthWrite: false}), le = new T.MeshBasicMaterial({color: 0xa9b6ee, transparent: true, opacity: .72}); { const q = mesh(new T.BoxGeometry(23.4, .6, 20), lid, 0, 30, 1.9); q.renderOrder = 5; g.add(q, box(23.4, .6, .15, le, 0, 30, 11.9), box(.15, .6, 20, le, -11.7, 30, 1.9), box(.15, .6, 20, le, 11.7, 30, 1.9)); }
     { const fog = tex(128, (c, n) => { c.clearRect(0, 0, n, n); for (let i = 0; i < 420; i++) { const r = .6 + rnd() * 1.7; c.fillStyle = `rgba(255,255,255,${.25 + rnd() * .5})`; c.beginPath(); c.arc(rnd() * n, n - rnd() ** .7 * n, r, 0, 7); c.fill(); } }), fm = new T.MeshBasicMaterial({map: fog, transparent: true, depthWrite: false}); fog.repeat.set(1, 1); [[0, 0, 10, 20.8], [10.500, Math.PI / 2, 0, 20], [-10.500, -Math.PI / 2, 0, 20]].forEach(([x, r, z, w]) => { const q = mesh(new T.PlaneGeometry(w, 2.8), fm, x, 27.500, z); q.rotation.y = r; q.renderOrder = 5; g.add(q); }); }
+    // les humeurs de l'eau : voile laiteux, algues sur la vitre, éclats d'une eau pure
+    { const ht = tex(64, (c, n) => { c.clearRect(0, 0, n, n); for (let i = 0; i < 26; i++) { const x = rnd() * n, y = rnd() * n, r = 8 + rnd() * 13; for (const a of [-n, 0, n]) for (const b of [-n, 0, n]) { const g = c.createRadialGradient(x + a, y + b, 0, x + a, y + b, r); g.addColorStop(0, 'rgba(240,238,214,.3)'); g.addColorStop(1, 'rgba(240,238,214,0)'); c.fillStyle = g; c.fillRect(0, 0, n, n); } } });
+      L.haze = [-5, 1, 7].map((z, i) => { const t = ht.clone(); t.needsUpdate = true; t.wrapS = t.wrapT = T.RepeatWrapping; t.repeat.set(1.3 + i * .3, 1.6); const q = mesh(new T.PlaneGeometry(20.6, 25), new T.MeshBasicMaterial({map: t, transparent: true, opacity: 0, depthWrite: false}), 0, 12.9, z); q.renderOrder = 3; q.visible = false; g.add(q); return q; });
+      const cvs = document.createElement('canvas'); cvs.width = 206; cvs.height = 256; L.algC = cvs; L.algT = new T.CanvasTexture(cvs); L.algT.minFilter = T.LinearFilter; L.algT.generateMipmaps = false;
+      const am = new T.MeshBasicMaterial({map: L.algT, transparent: true, depthWrite: false}), q = mesh(new T.PlaneGeometry(20.6, 25.6), am, 0, 13.1, 10.2); q.renderOrder = 6; L.algG = q; g.add(q);
+      for (const k of [-1, 1]) { const o = mesh(new T.PlaneGeometry(20, 25.6), am, k * 10.7, 13.1, 0); o.rotation.y = k * Math.PI / 2; o.renderOrder = 6; g.add(o); (L.algS = L.algS || []).push(o); }
+      // chaque tache a son moment d'apparition : le bas et les bords d'abord
+      L.spots = Array.from({length: 1500}, () => { const x = rnd(), y = rnd(), e = Math.min(x, 1 - x) * 1.6, t = clamp(y * .52 + Math.min(e, .5) * .55 + rnd() * .42, .02, 1.3); return {x, y: 1 - y, t, r: 1.2 + rnd() * rnd() * 7, c: ['86,122,38', '108,140,48', '70,98,34', '126,134,58', '96,108,40'][rnd() * 5 | 0], a: .3 + rnd() * .4}; });
+      const st2 = tex(32, (c, n) => { const r = c.createRadialGradient(16, 16, 0, 16, 16, 15); r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(.25, 'rgba(225,248,255,.55)'); r.addColorStop(1, 'rgba(200,240,255,0)'); c.fillStyle = r; c.fillRect(0, 0, n, n); c.fillStyle = '#fff'; c.fillRect(15, 3, 2, 26); c.fillRect(3, 15, 26, 2); });
+      L.glint = Array.from({length: 14}, () => { const o = new T.Sprite(new T.SpriteMaterial({map: st2, transparent: true, depthWrite: false, blending: T.AdditiveBlending, opacity: 0})); o.position.set(-8.500 + rnd() * 17, 6 + rnd() * 18, -6 + rnd() * 14); o.userData = {e: rnd() * 9, r: .7 + rnd() * .9}; o.visible = false; g.add(o); return o; }); }
     // bulles
     L.bub = []; const bt = tex(32, (c, n) => { c.strokeStyle = 'rgba(255,255,255,.95)'; c.lineWidth = 2.5; c.beginPath(); c.arc(16, 16, 12, 0, 7); c.fillStyle = 'rgba(190,240,255,.35)'; c.fill(); c.stroke(); c.fillStyle = '#fff'; c.beginPath(); c.arc(11, 11, 3.2, 0, 7); c.fill(); });
     L.bubM = new T.SpriteMaterial({map: bt, depthWrite: false});
@@ -235,6 +245,22 @@ window.Scene3D = (() => {
     const sa = S.place === 'salon'; if (sa && !L.salon) SAL.build(); if (!sa && !L.wOk) paintIsland();
     L.world.visible = !sa; if (L.salon) L.salon.visible = sa; if (L.toy) L.toy.visible = true; L.atPlace = S.place; SAL.reset(); zoom = 1; wide = wideTo = sa ? MID : 0; if (sa) yaw = -.24;
   }
+  let onWipe = () => {}; const NC = 14, NR = 17; // la vitre, en petites cases pour mesurer ce qui est frotté
+  function algae() {
+    const c = L.algC.getContext('2d'), w = L.algC.width, h = L.algC.height, key = S.alg.toFixed(2) + '|' + S.scrub; if (L.algK === key) return; L.algK = key;
+    c.globalCompositeOperation = 'source-over'; c.clearRect(0, 0, w, h); L.wiped = new Set(); if (S.alg <= 0) return;
+    const film = c.createLinearGradient(0, h, 0, 0); film.addColorStop(0, `rgba(98,126,44,${S.alg * .5})`); film.addColorStop(1, `rgba(120,140,60,${S.alg * .16})`); c.fillStyle = film; c.fillRect(0, 0, w, h);
+    for (const p of L.spots) { const k = clamp((S.alg * 1.25 - p.t) * 4, 0, 1); if (!k) continue; c.fillStyle = `rgba(${p.c},${p.a * k})`; c.beginPath(); c.arc(p.x * w, p.y * h, p.r * (.5 + k * .5), 0, 7); c.fill(); }
+    L.algT.needsUpdate = true;
+  }
+  const ray1 = new T.Raycaster(), v2 = new T.Vector2(); let last2 = null;
+  function wipe(e, first) {
+    const b = canvas.getBoundingClientRect(); v2.set((e.clientX - b.left) / b.width * 2 - 1, 1 - (e.clientY - b.top) / b.height * 2); ray1.setFromCamera(v2, cam); const t = ray1.intersectObject(L.algG)[0]; if (!t) { last2 = null; return false; }
+    const c = L.algC.getContext('2d'), w = L.algC.width, h = L.algC.height, x = t.uv.x * w, y = (1 - t.uv.y) * h, o = first || !last2 ? [x, y] : last2, n = Math.ceil(Math.hypot(x - o[0], y - o[1]) / 6) || 1, R1 = 21;
+    c.globalCompositeOperation = 'destination-out'; c.lineCap = 'round'; c.lineWidth = R1 * 2; c.strokeStyle = 'rgba(0,0,0,.9)'; c.beginPath(); c.moveTo(o[0], o[1]); c.lineTo(x + .01, y); c.stroke(); c.globalCompositeOperation = 'source-over'; L.algT.needsUpdate = true;
+    for (let i = 0; i <= n; i++) { const a = o[0] + (x - o[0]) * i / n, d = o[1] + (y - o[1]) * i / n; for (let q = 0; q < NC; q++) for (let r = 0; r < NR; r++) if (Math.hypot((q + .5) / NC * w - a, (r + .5) / NR * h - d) < R1) L.wiped.add(q * NR + r); }
+    last2 = [x, y]; onWipe(Math.min(1, L.wiped.size / (NC * NR * .7))); return true;
+  }
   function apply() {
     if (L.atPlace !== S.place) setPlace(); L.skyK = S.place === L.skyP ? L.skyK : null; L.skyP = S.place;
     paintSky();
@@ -244,6 +270,8 @@ window.Scene3D = (() => {
     L.wc = new T.Color(c); L.wo = o + (S.light ? 0 : (1 - (L.day ?? 1)) * .12); const dim = S.light ? 0 : 1 - (L.day ?? 1); if (dim) L.wc.lerp(new T.Color(0x0b4fae), dim * .5);
     L.plant.scale.setScalar(1 + g * .3); L.tuft.count = 200 + g * 440 | 0; const pe = S.look !== '64'; if (L.post) L.post.uniforms.m.value = Math.max(0, LOOKS.indexOf(S.look)); if (L.paints) { L.tuftP.geometry.setDrawRange(0, L.tuft.count * 9); [...L.paints, ...L.catP].forEach(o => { o.visible = pe; }); L.motes.forEach(o => { o.visible = pe; }); } if (L.lk !== pe) { L.lk = pe; if (L.rt) resize(); } L.rays.visible = S.light || L.day > .5; L.ledM.color.set(S.light ? 0xfffff0 : 0x5b7688);
     L.sunIn.intensity = S.light ? .45 : (L.day ?? 1) * .4; population(); decor(); L.masB.visible = !S.shrimps;
+    const mk = S.milk; if (mk) { L.wc.lerp(new T.Color(0xdcd9b4), mk * .8); L.wo += mk * .5; } if (S.clear) L.wo *= 1 - S.clear * .45;
+    L.haze.forEach(o => { o.visible = mk > .02; }); L.glint.forEach(o => { o.visible = S.clear > .3 && mk < .05; }); algae(); L.algG.visible = S.alg > 0; L.algS.forEach(o => { o.visible = S.alg > 0; });
     const k = (25.6 - S.drop) / 25.6; L.water.scale.y = k; L.water.position.y = .2 + 12.8 * k; L.surf.position.y = 25.9 - S.drop;
   }
 
@@ -347,20 +375,22 @@ window.Scene3D = (() => {
     const td = sa ? clamp(wide - 2, 0, 1) : 0; if (td > 0) { const e = td * td * (3 - 2 * td), a = clamp(yaw + .24, -.6, .5) + .37, D = 330 / Math.max(1, zoom); P.lerp(V().set(-168, 44 + (pitch - .2) * 70, 14 + (zoom - 1) * 60), e); G.lerp(V().set(-168 - Math.sin(a) * D, -40, 14 + Math.cos(a) * D), e); }
     cl += (clTo - cl) * Math.min(1, dt * 3); if (clTo < .5 && cl < .002) cl = 0;
     if (cl) { // vue aquarium : on suit une crevette, ou on longe le sol s'il n'y en a pas encore
-      const e = cl * cl * (3 - 2 * cl), ch = L.shrimps.children, s = ch[fol % Math.max(1, ch.length)], w = (s ? 10 : 17) / zoom, a = clamp(yaw, -.75, .75), D = Math.max(w * H / W, 20 / zoom) / 2 / Math.tan(19 * Math.PI / 180), A = L.aim || (L.aim = V().set(0, 7, 2)), b = V().set(s ? clamp(s.position.x, -6.5, 6.5) : Math.sin(tm * .16) * 3.5, s ? s.position.y + 2.6 : 8, s ? s.position.z : 2);
-      A.lerp(b, Math.min(1, dt * 1.7)); P.lerp(V().set(A.x + Math.sin(a) * D, A.y + Math.max(.03, pitch * .8) * D, Math.max(A.z + Math.cos(a) * D, 14)), e); G.lerp(A, e);
+      const e = cl * cl * (3 - 2 * cl), ch = L.shrimps.children, s = ch[fol % Math.max(1, ch.length)], SC = S.front, w = SC ? 23.5 : (s ? 10 : 17) / zoom, a = SC ? 0 : clamp(yaw, -.75, .75), D = Math.max(w * H / W, SC ? 30 * H / hh : 20 / zoom) / 2 / Math.tan(19 * Math.PI / 180), A = L.aim || (L.aim = V().set(0, 7, 2)), b = SC ? V().set(0, 14, 10) : V().set(s ? clamp(s.position.x, -6.5, 6.5) : Math.sin(tm * .16) * 3.5, s ? s.position.y + 2.6 : 8, s ? s.position.z : 2);
+      A.lerp(b, Math.min(1, dt * 1.7)); P.lerp(V().set(A.x + Math.sin(a) * D, A.y + (SC ? .04 : Math.max(.03, pitch * .8)) * D, Math.max(A.z + Math.cos(a) * D, 14)), e); G.lerp(A, e);
     }
     const full = 2 * Math.atan(Math.max(Math.tan(.5) * H / hh, Math.tan(.56) * H / W)) * 180 / Math.PI; cam.fov = F0 + (Math.min(104, full) * (1 - sd * .1) - F0) * rm * rm * (3 - 2 * rm); cam.updateProjectionMatrix(); cam.lookAt(G); cam.setViewOffset(W, H, 0, -(insT - insB) / 2, W, H);
     if (sa) { const front = cam.position.z > -20; L.sWall.visible = front; L.sBack.visible = cam.position.z < 284 && (rm > .02 || Math.cos(yaw) < .2); L.sRight.visible = cam.position.x < 156; L.sLeft.visible = cam.position.x > -516; SAL.clear(cam, rm < .02 && cl < .5, G); L.logo.scale.z = 1; L.vines.forEach((v, i) => { v.rotation.z = Math.sin(tm * .7 + i) * .03; }); if (L.lights) L.lights.forEach((o, i) => { o.scale.setScalar(1 + .55 * Math.max(0, Math.sin(tm * 1.8 + i * 1.7))); }); L.maneki.position.y = 11.500 + Math.sin(tm * 2.4) * 1.3; }
     SAL.cats(calm ? 0 : dt, tm, calm); SAL.eggs(dt, tm);
     if (L.disco && sa) { PU.l1.value.setHSL(tm * .9 % 1, .85, .62).multiplyScalar(1.5); L.shadeM.emissive.setHSL(tm * .9 % 1, .8, .5); L.bulb.visible = L.halo.visible = true; L.wasD = 1; } else if (L.wasD) { L.wasD = 0; apply(); }
-    L.waterM.color.lerp(L.wc, .06); L.waterM.opacity += (L.wo * (.55 - clTo * .3) - L.waterM.opacity) * .06;
+    L.waterM.color.lerp(L.wc, .06); L.waterM.opacity += (L.wo * (.55 - clTo * .3 * (1 - S.milk)) - L.waterM.opacity) * .06;
+    if (S.milk > .02) L.haze.forEach((o, i) => { if (!calm) o.material.map.offset.set(tm * (.008 + i * .004), tm * .005 * (i - 1)); o.material.opacity += (S.milk * .85 - o.material.opacity) * .06; }); else L.haze.forEach(o => { o.material.opacity = 0; });
+    L.glint.forEach(o => { const u = o.userData, a = Math.max(0, Math.sin(tm * 1.3 + u.e * 3)) ** 6; o.material.opacity = calm ? .4 : a * S.clear; o.scale.setScalar(u.r * (.6 + a)); });
     if (!calm) {
       L.sea.offset.set(tm * .02, tm * .012); L.surfT.offset.set(tm * .03, Math.sin(tm * .5) * .1);
       const p = L.surf.geometry.attributes.position; for (let i = 0; i < p.count; i++) p.setZ(i, Math.sin(p.getX(i) * .6 + tm * 2) * .16 + Math.cos(p.getY(i) * .5 + tm * 1.6) * .14); p.needsUpdate = true;
       L.clouds.forEach((c, i) => c.position.y += Math.sin(tm * .3 + i) * .01);
       L.plant.children.forEach((c, i) => c.rotation.z = Math.sin(tm * 1.1 + i) * .05);
-      L.rays.children.forEach((r, i) => { r.material.opacity = .26 + Math.sin(tm * .9 + i * 2) * .1; });
+      L.rays.children.forEach((r, i) => { r.material.opacity = (.26 + Math.sin(tm * .9 + i * 2) * .1) * (1 - S.milk * .8) * (1 + S.clear * .7); });
     }
     for (const s of L.bub) { const u = s.userData; if (!calm) u.y += u.v * dt; if (u.y > 25.3 - S.drop) u.y = u.x > 5 ? 17 + rnd() * 5 : soilY(u.x, u.z); s.position.set(u.x + Math.sin(tm * 2 + u.r * 9) * .3, u.y, u.z); }
     for (const s of L.shrimps.children) {
@@ -395,9 +425,10 @@ window.Scene3D = (() => {
   }
   function controls() {
     const ps = new Map(); let moved = 0, pinch = 0;
-    canvas.addEventListener('pointerdown', e => { if (e.isPrimary) ps.clear(); /* un doigt dont le lever s'est perdu ne doit pas compter */ try { canvas.setPointerCapture(e.pointerId); } catch {} ps.set(e.pointerId, [e.clientX, e.clientY]); if (ps.size === 1) moved = 0; L.hold = true; yawTo = null; vy = 0; pinch = 0; });
+    canvas.addEventListener('pointerdown', e => { if (e.isPrimary) ps.clear(); /* un doigt dont le lever s'est perdu ne doit pas compter */ try { canvas.setPointerCapture(e.pointerId); } catch {} ps.set(e.pointerId, [e.clientX, e.clientY]); if (ps.size === 1) moved = 0; L.hold = true; yawTo = null; vy = 0; pinch = 0; if (S.scrub && cl > .5) wipe(e, true); });
     canvas.addEventListener('pointermove', e => {
       const o = ps.get(e.pointerId); if (!o) return; const dx = e.clientX - o[0], dy = e.clientY - o[1]; ps.set(e.pointerId, [e.clientX, e.clientY]); idle = 0;
+      if (S.scrub && cl > .5) { moved = 99; wipe(e); return; }
       if (ps.size === 1) { moved += Math.abs(dx) + Math.abs(dy); vy = -dx * .006; yaw += vy; pitch = clamp(pitch + dy * .005, .02, 1.05); }
       else { moved = 99; const [a, b] = [...ps.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pinch) zoom = clamp(zoom * d / pinch, .45, 2.6); pinch = d; }
     });
@@ -427,7 +458,7 @@ window.Scene3D = (() => {
         vertexShader: 'varying vec2 u;void main(){u=uv;gl_Position=vec4(position.xy,0.,1.);}',
         fragmentShader: POST});
       L.postS.add(new T.Mesh(new T.PlaneGeometry(2, 2), L.post));
-      world(); tank(); mascot(); logo3d(); plant(); L.paints = []; paintWorld(); paintPlant(); SAL.make(); SAL.listen(o.event || (() => {})); apply(); apply(); L.waterM.color.copy(L.wc); resize();
+      world(); tank(); mascot(); logo3d(); plant(); L.paints = []; paintWorld(); paintPlant(); SAL.make(); SAL.listen(o.event || (() => {})); onWipe = o.wipe || onWipe; apply(); apply(); L.waterM.color.copy(L.wc); resize();
       const ro = new ResizeObserver(resize); ro.observe(canvas.parentElement); controls(); requestAnimationFrame(frame);
     },
     set(o) { const pl = o.plant && o.plant !== S.plant; Object.assign(S, o); if (R) { if (pl) { plant(); paintPlant(); } apply(); } },

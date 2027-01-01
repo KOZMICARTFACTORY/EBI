@@ -231,7 +231,8 @@ function hello() {
   const hi = md === '1-1' ? 'Bonne année !' : md === '12-31' && h >= 18 ? 'Bon réveillon !' : md === '12-25' ? 'Joyeux Noël !' : late ? 'Bonsoir !' : 'Bonjour !';
   const one = {s: '', h: hi, p: `${w ? `${late ? 'Ce soir' : "Aujourd'hui"} : ${WX[w.c] || w.c}, de ${Math.round(w.lo)} à ${Math.round(w.hi)}\u00a0°C. ` : ''}C'est le jour ${day()} de ta cuve.`};
   const more = todos().filter(t => t.k !== a.a && !t.bad), rest = more.length ? [{s: '', h: more.length > 1 ? `Et aussi, ${more.length} choses` : 'Et aussi', p: more.slice(0, 3).map(t => t.n).join(', ') + '.'}] : [];
-  return a.s === 'bad' ? [a, one, ...rest] : [one, a, ...rest];
+  const lf = life(), say = lf.scrub ? [{s: '', h: 'La vitre est verte !', p: 'L\'eau est changée, il reste les algues. Touche « Voir de près » et frotte avec ton doigt.'}] : lf.alg > .25 ? [{s: '', h: 'Ça verdit…', p: `${lf.days} jours sans changement d'eau : des algues poussent sur la vitre.`}] : [];
+  return a.s === 'bad' ? [a, one, ...say, ...rest] : [one, a, ...say, ...rest];
 }
 function ebi(list, isHello) { pages = list; pg = 0; greet = !!isHello; $('#say').classList.remove('shut'); page(); insets(); }
 function page() { const a = pages[pg], n = pages.length; $('#box').dataset.t = a.s; $('#live').textContent = `${a.h}. ${a.p}`; $('#pg').textContent = n > 1 ? `${pg + 1} / ${n}` : ''; $('#b-ok').textContent = pg < n - 1 ? 'Suite' : "C'est vu"; K.type($('#txt'), a.h, a.p); }
@@ -254,17 +255,45 @@ function draw() {
   $('#chips').innerHTML = hud('soleil', `Jour ${day()}`, `Jour ${day()}`) + hud('crevette', `${cfg.shrimps}`, `${cfg.shrimps} crevettes`) + hud('goutte', `NO2 ${n ? fr(n.v) : '?'}`, `Nitrites : ${n ? fr(n.v) : 'à tester'}`) + hud('lampe', light ? `→ ${end}h` : `${cfg.on}h`, light ? `Lampe allumée jusqu'à ${end} h` : `Lampe à ${cfg.on} h`);
   const td = todos().length; $('#bell-n').hidden = !td; $('#bell-n').textContent = td; $('#b-bell').setAttribute('aria-label', `Notifications : ${td}`);
   K.set({sound: cfg.sound, ambient: cfg.sound && tab === 'cuve'});
-  try { Scene3D.set({day: day(), status: a.s, light, shrimps: demo ? 8 : Math.min(cfg.shrimps, 24), babies: Math.min(babies(), 16), colors: team().map(e => tint(e.color)), decor: QUESTS.filter(q => cfg.quests?.[q.id]).map(q => q.id), look: cfg.look, place: cfg.place, cats: cfg.cats, sky: cfg.sky, wx: wxNow()?.c || '', plant: cfg.plant, drop: Math.min(3, care('niveau').days * .35)}); } catch {}
+  try { Scene3D.set({day: day(), status: a.s, light, shrimps: demo ? 8 : Math.min(cfg.shrimps, 24), babies: Math.min(babies(), 16), colors: team().map(e => tint(e.color)), decor: QUESTS.filter(q => cfg.quests?.[q.id]).map(q => q.id), look: cfg.look, place: cfg.place, cats: cfg.cats, sky: cfg.sky, wx: wxNow()?.c || '', plant: cfg.plant, ...(mood >= 0 ? {} : (({milk, alg, clear, scrub, drop}) => ({milk, alg, clear, scrub, drop, front: aqua && scrub ? 1 : 0}))(life()))}); } catch {}
   try { $('#b-view').setAttribute('aria-pressed', Scene3D.isWide()); } catch {}
   panel(); insets();
 }
 const NICK = {Moon: 'Moonix', Naya: 'Nana', Marley: 'Poop'}, OLD = {'Le blanc': 'Moon', 'Le tigré': 'Naya', 'Le roux': 'Marley'};
 const catN = n => { const v = OLD[cfg.names[n]] || cfg.names[n]; return NICK[v] && Math.random() < .4 ? NICK[v] : v; }; // un surnom de temps en temps
 let aqua = false, demo = false;
+/* les humeurs de la cuve : ce que l'eau montre, et pourquoi */
+const ramp = (v, pts) => { let o = 0; for (const [x, y] of pts) if (v >= x) o = y; return o; };
+const greenAt = (from, to) => Math.min(1, Math.max(0, ((midnight(to) - midnight(from)) / DAY - 5) / 16));
+function life() {
+  const nh = lastV('nh4'), no = lastV('no2'), n3 = lastV('no3'), fresh = x => x && since(x.t) <= 14, t0 = local(cfg.start), eau = log.filter(e => e.kind === 'eau'), last = eau[0];
+  const mA = fresh(nh) ? ramp(nh.v, [[.06, .25], [.2, .45], [.5, .7], [1, 1]]) : 0, mB = fresh(no) ? ramp(no.v, [[.02, .2], [.1, .4], [.5, .7], [1, 1]]) : 0;
+  let alg = greenAt(last ? last.t : t0, Date.now()); if (alg > 0) alg = Math.min(1, alg + (fresh(n3) && n3.v > 20 ? .15 : 0) + (cfg.hours > 8 ? .15 : 0));
+  const old = last ? greenAt(eau[1] ? eau[1].t : t0, last.t) : 0, scrub = old > .08 && cfg.vitre !== last.t && since(last.t) <= 10; // l'eau est changée : reste à frotter la vitre
+  const zero = [nh, no].every(x => x && since(x.t) <= 7 && level(x === nh ? 'nh4' : 'no2', x.v) === 'ok');
+  return {milk: Math.max(mA, mB), who: mA >= mB ? 'nh4' : 'no2', alg: scrub ? Math.max(old, alg) : alg, scrub: scrub ? 1 : 0, clear: zero ? 1 : 0, drop: Math.min(3, care('niveau').days * .35), days: last ? since(last.t) : since(t0)};
+}
+const moods = () => {
+  const f = life(), o = [];
+  if (f.milk) o.push(['L\'eau se trouble', `À cause de ${P[f.who].s} : ${fr(lastV(f.who).v)} mg/L. ${cfg.shrimps ? 'Change de l\'eau et reteste.' : 'C\'est normal pendant le cyclage.'}`]);
+  if (f.scrub) o.push(['La vitre est à frotter', 'L\'eau est changée. Il reste à passer ton doigt sur les algues.', 'frotter']);
+  else if (f.alg) o.push(['Des algues sur la vitre', `${f.days} jours sans changement d'eau.`, 'eau']);
+  if (f.drop >= 1) o.push(['L\'eau baisse', `Niveau vérifié ${care('niveau').last ? ago(care('niveau').last.t) : 'jamais'}.`, 'niveau']);
+  if (f.clear && !f.milk) o.push(['L\'eau scintille', 'NH₄ et NO₂ sont à zéro. Beau travail.']);
+  return o;
+};
+// aperçu : les humeurs une par une, sans toucher au carnet
+const MOODS = [['Eau cristalline : NH₄ et NO₂ à zéro', {clear: 1}], ['Eau trouble : des nitrites au test', {milk: .75}], ['Niveau bas : eau évaporée', {drop: 5}], ['Deux semaines sans changer l\'eau', {alg: .6}], ['Après le changement : frotte !', {alg: .7, scrub: 1}]];
+let mood = -1, rub = 0;
+const moodShow = () => { const [t, o] = MOODS[mood]; rub = 0; Scene3D.set({milk: 0, alg: 0, clear: 0, scrub: 0, drop: .4, front: 1, ...o}); $('#aq-t').textContent = t; $('#aq-n').hidden = false; $('#aq-n').textContent = mood < MOODS.length - 1 ? 'Suivante' : 'Encore'; };
+function wiped(f) {
+  if (f < .97) { const p = Math.floor(f * 10); if (p > rub) { rub = p; SFX.pick(); $('#aq-t').textContent = `Continue… ${p * 10} %`; } return; }
+  const real = mood < 0, e = log.find(x => x.kind === 'eau'); rub = 0; Scene3D.set({alg: 0, scrub: 0, clear: 1}); SFX.save(); try { Scene3D.cheer(); } catch {} $('#aq-t').textContent = 'Vitre impeccable !'; if (real && e) setCfg({vitre: e.t});
+}
 function aquaView(v) {
-  aqua = v; demo = false; $('#app').classList.toggle('aqua', v); $('#aqua').hidden = !v; const n = cfg.shrimps;
+  aqua = v; demo = false; mood = -1; rub = 0; const lf = life(); $('#app').classList.toggle('aqua', v); $('#aqua').hidden = !v; const n = cfg.shrimps;
   try { Scene3D.close(v); } catch {} SFX.pick(); if (explore) { explore = false; $('#b-explore').setAttribute('aria-pressed', false); }
-  if (v) { $('#aq-t').textContent = n ? 'Touche une crevette pour la suivre' : 'Pas encore de crevettes'; $('#aq-n').textContent = n ? 'Suivante' : 'Aperçu'; $('#aq-n').hidden = n === 1; insets(); $('#aq-x').focus({preventScroll: true}); } else { draw(); $('#b-aqua').focus({preventScroll: true}); }
+  if (v) { $('#aq-t').textContent = n ? 'Touche une crevette pour la suivre' : 'Pas encore de crevettes'; $('#aq-n').textContent = n ? 'Suivante' : 'Aperçu'; $('#aq-n').hidden = n === 1; Scene3D.set({front: lf.scrub}); if (lf.scrub) { $('#aq-t').textContent = 'Frotte la vitre avec ton doigt'; $('#aq-n').hidden = true; } insets(); $('#aq-x').focus({preventScroll: true}); } else { draw(); $('#b-aqua').focus({preventScroll: true}); }
 }
 const ico = i => K.icon(i);
 const bug = c => K.sprite(c);
@@ -284,6 +313,7 @@ function panel() {
   el.innerHTML = `<h2>${cfg.shrimps ? 'Suivi de la cuve' : 'Le cyclage'}</h2>
   <div class="feu px"><i style="--p:${feu[0]}%${feu[3] ? ';--f:#c9382b' : ''}"></i><div><b class="n">${feu[1]}</b><p>${feu[2]}</p></div></div>
   ${cfg.shrimps ? '' : `<ul class="cond px">${c.map(x => `<li><span class="tick ${x.ok ? 'on' : ''}">${x.ok ? '✓' : ''}</span><span>${x.n}</span><em>${x.d}</em></li>`).join('')}</ul>${ok === 4 ? '<div class="foot"><button class="gel green" data-do="crevettes">Accueillir mes crevettes</button></div>' : ''}`}
+  <h3>Ce que montre ta cuve</h3>${(m => m.length ? `<ul class="cond px">${m.map(([h, p, k]) => `<li><span>${h}<small class="muted">${p}</small></span>${k === 'frotter' ? '<button class="gel green" id="b-rub">Frotter</button>' : k ? `<button class="gel" data-do="${k}">${k === 'eau' ? 'Changer' : 'Complété'}</button>` : ''}</li>`).join('')}</ul>` : '<p>Rien de spécial pour le moment.</p>')(moods())}<p class="muted" style="margin-top:10px">La cuve suit tes notes. En vrai, les nitrites sont invisibles : seul un test les voit.</p><div class="foot"><button class="gel pale" id="b-moods">Voir toutes ses humeurs</button></div>
   <h3>Entretien</h3><ul class="cond px">${CARE.map(c => { const r = care(c.k), late = r.left <= 0; return `<li><span>${c.n}<small class="${late ? 'v-mid' : 'muted'}">${late ? 'À faire' : `Dans ${r.left} jour${r.left > 1 ? 's' : ''}`}${r.last ? `, dernier ${ago(r.last.t)}${par(r.last)}` : ''}</small></span><button class="gel ${late ? 'green' : 'pale'}" data-do="${c.k}">${c.b}</button></li>`; }).join('')}</ul>
   <h3>Dernières mesures</h3>
   <div class="vals">${Object.entries(P).map(([k, p]) => { const l = lastV(k); return `<button class="px" data-param="${k}" aria-pressed="${k === param}"><small>${p.n}</small><b class="n">${l ? fr(l.v) : '?'}</b><span class="st ${l ? 'v-' + tone(k, l.v) : 'muted'}">${l ? verdict(k, l.v) : 'à tester'}</span></button>`; }).join('')}</div>
@@ -821,13 +851,15 @@ document.addEventListener('click', e => {
   if (b.id === 'b-set') DO.set();
   if (b.id === 'b-aqua') return aquaView(true);
   if (b.id === 'aq-x') return aquaView(false);
+  if (b.id === 'aq-n' && mood >= 0) { SFX.pick(); mood = (mood + 1) % MOODS.length; return moodShow(); }
+  if (b.id === 'b-moods' || b.id === 'b-rub') { setTab('cuve'); aquaView(true); if (b.id === 'b-moods') { mood = 0; moodShow(); } return; }
   if (b.id === 'aq-n') { SFX.pick(); try { if (!cfg.shrimps && !demo) { demo = true; Scene3D.set({shrimps: 8, colors: []}); $('#aq-t').textContent = 'Aperçu avec 8 crevettes'; b.textContent = 'Suivante'; } else Scene3D.next(); } catch {} return; }
   if (b.id === 'b-explore') { explore = !explore; b.setAttribute('aria-pressed', explore); insets(); }
 });
 $('#pins').innerHTML = Object.entries(INFO).filter(([, v]) => v[1]).map(([k, v]) => `<button data-part="${k}"><span class="px">${v[1]}</span></button>`).join('');
 const pins = [...$('#pins').children];
 try {
-  Scene3D.init($('#c'), {pick: info, event: k => { if (tab !== 'cuve') return; SFX.miaou(); toast('Oups… ce n\'est pas moi.', 3000); found(k); }, frame: at => { if (!explore) return; for (const b of pins) { const p = at(b.dataset.part); b.hidden = !p; if (p) b.style.transform = `translate(${p.x}px,${p.y - 22}px)`; } }});
+  Scene3D.init($('#c'), {wipe: wiped, pick: info, event: k => { if (tab !== 'cuve') return; SFX.miaou(); toast('Oups… ce n\'est pas moi.', 3000); found(k); }, frame: at => { if (!explore) return; for (const b of pins) { const p = at(b.dataset.part); b.hidden = !p; if (p) b.style.transform = `translate(${p.x}px,${p.y - 22}px)`; } }});
 } catch (err) { console.error(err); $('#c').hidden = true; toast("La 3D ne s'affiche pas sur cet appareil, le reste fonctionne."); }
 if (window.EbiCloud) addEventListener('load', () => EbiCloud.ready.then(() => { const c = /^#code=([A-Z0-9-]{8,9})$/i.exec(location.hash)?.[1]; if (c && !EbiCloud.on) setTimeout(() => teamView('join', c), 2600); }));
 const start = d => { if (TABS.includes(d?.tab)) tab = d.tab; setTab(tab);

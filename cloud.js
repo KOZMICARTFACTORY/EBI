@@ -7,7 +7,7 @@
   let user = null, tank = null, team = [], shared = null, writes = 0, busy = false, again = false;
   const ok = r => { if (r.error) throw r.error; return r.data; }, snap = (id, data) => ({id, exists: data != null, data: () => data, metadata: {}});
   // à qui est l'aquarium : à moi, ou à la personne qui m'a invité
-  const MINE = ['quests', 'eggs', 'tiers', 'pets', 'petted', 'look', 'sound', 'sky', 'cats'], GIVE = ['shrimps', 'trip'], pick = (o, ks) => Object.fromEntries(ks.filter(k => o && k in o).map(k => [k, o[k]])), same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  const MINE = ['quests', 'eggs', 'tiers', 'pets', 'petted', 'look', 'sound', 'sky', 'cats', 'vitre'], GIVE = ['shrimps', 'trip'], pick = (o, ks) => Object.fromEntries(ks.filter(k => o && k in o).map(k => [k, o[k]])), same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
   const mate = () => !!user && tank !== user.id, mine = () => 'meta/u_' + user.id, TK = 'ebi.tank';
   async function who() {
     team = ok(await sb.from('members').select('tank,user_id,name').order('joined')); const g = team.find(m => m.user_id === user.id && m.tank !== user.id);
