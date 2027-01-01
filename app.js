@@ -49,7 +49,8 @@ async function flush() {
   } catch { link = 'off'; }
   flushing = false; LS.set('pend', pend); if (link === 'ok' && Object.keys(pend).some(k => k !== 'config' || seen)) flush(); else foot();
 }
-function save(e) { log = [...log.filter(x => x.id !== e.id), e].sort((a, b) => b.t - a.t); pend[e.id] = {n: Date.now()}; keep(); draw(); flush(); }
+const UNDO = ['niveau', 'eau', 'filtre', 'repas', 'mue', 'naissance', 'test', 'photo', 'note']; let undo = null; // la dernière entrée notée, annulable depuis le message
+function save(e) { const old = log.find(x => x.id === e.id); undo = UNDO.includes(e.kind) && !old && !/crevettes dans la cuve$/.test(e.text || '') ? {id: e.id, at: Date.now()} : null; log = [...log.filter(x => x.id !== e.id), e].sort((a, b) => b.t - a.t); pend[e.id] = {n: Date.now()}; keep(); draw(); flush(); }
 function drop(id) { const x = log.find(e => e.id === id); if (x?.asset && assets) assets.delete(x.asset).catch(() => {}); log = log.filter(x => x.id !== id); pend[id] = {del: true}; keep(); draw(); flush(); }
 const LOOKS = [['peint', 'Peinture'], ['estampe', 'Estampe'], ['tampon', 'Tampon'], ['aquarelle', 'Aquarelle'], ['argentique', 'Argentique'], ['pixel', 'Pixels'], ['camescope', 'Caméscope'], ['64', '64 bits']];
 function setCfg(o) { cfg = {...cfg, ...o}; pend.config = {n: Date.now()}; keep(); draw(); flush(); }
@@ -475,7 +476,9 @@ addEventListener('ebi:motdepasse', () => cloudView('neuf'));
 let touch = false; addEventListener('pointerdown', e => { touch = e.pointerType === 'touch'; }, true); addEventListener('keydown', () => { touch = false; }, true);
 dlg.tabIndex = -1;
 const open = html => { camStop(); form.innerHTML = `<button class="gel pale close" value="x">Fermer</button>${html}`; if (!dlg.open) { dispatchEvent(new Event('ebi:panneau')); dlg.showModal(); if (touch) dlg.focus({preventScroll: true}); SFX.pick(); } dlg.scrollTop = 0; };
-const toast = (m, ms = 2600) => { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toast.k); toast.k = setTimeout(() => t.classList.remove('on'), ms); };
+const toast = (m, ms = 2600) => {
+  const t = $('#toast'); t.textContent = m; if (undo && Date.now() - undo.at < 400) { const id = undo.id, b = document.createElement('button'); b.type = 'button'; b.textContent = 'Annuler'; b.onclick = () => { if (log.some(x => x.id === id)) drop(id); SFX.pick(); toast('Annulé, rien n\'est noté'); }; t.append(b); ms = 8000; } undo = null;
+  t.classList.add('on'); clearTimeout(toast.k); toast.k = setTimeout(() => t.classList.remove('on'), ms); };
 const when = id => `<label class="f" for="${id}"><span>Autre jour ?</span><input type="date" id="${id}" max="${iso(Date.now())}" min="${cfg.start}"></label>`;
 const stamp = id => { const v = $('#' + id)?.value; return v && v !== iso(Date.now()) ? local(v) : Date.now(); };
 const DO = {

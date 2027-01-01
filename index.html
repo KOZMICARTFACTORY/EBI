@@ -154,7 +154,7 @@ textarea{width:100%;border:3px solid var(--ink);border-radius:0;background:#fff;
 .foot{display:flex;gap:9px;margin-top:16px}.foot .gel{flex:1}
 .swatch{display:flex;flex-wrap:wrap;gap:12px;padding:8px 3px}.swatch button{width:44px;height:44px;border:0;box-shadow:0 0 0 3px #fff,0 0 0 5px #8d9ab5}.swatch button[aria-pressed=true]{box-shadow:0 0 0 3px #fff,0 0 0 7px var(--coral)}
 .chat{display:grid;gap:13px;margin:12px 3px}.chat p{padding:9px 12px;white-space:pre-wrap;overflow-wrap:anywhere}.chat .me{background:#e6eef0;margin-left:36px}.sug{display:flex;flex-wrap:wrap;gap:11px;padding:3px}.sug button{border:0;min-height:44px;padding:6px 11px;text-align:left;font:400 20px/1.15 var(--px)}
-#toast{position:fixed;left:50%;top:calc(var(--st) + 16px);transform:translate(-50%,-180%);visibility:hidden;color:var(--ink);padding:10px 16px;font:400 22px/1.25 var(--px);transition:transform .25s steps(5),visibility .25s;z-index:20;max-width:calc(100% - 36px);width:max-content}#toast.on{visibility:visible;transform:translate(-50%,0)}
+#toast{position:fixed;left:50%;top:calc(var(--st) + 16px);transform:translate(-50%,-180%);visibility:hidden;color:var(--ink);padding:10px 16px;font:400 22px/1.25 var(--px);transition:transform .25s steps(5),visibility .25s;z-index:20;max-width:calc(100% - 36px);width:max-content}#toast button{display:inline-block;margin:0 0 0 14px;min-height:44px;padding:4px 14px;border:0;background:var(--ink);color:#fffdf6;font:inherit;cursor:pointer}#toast.on{visibility:visible;transform:translate(-50%,0)}
 </style>
 <dialog id="dlg" class="dots"><form method="dialog" id="dform"></form></dialog>
 <input type="file" id="f-photo" accept="image/*" hidden><input type="file" id="f-color" accept="image/*" hidden>
