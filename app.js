@@ -223,7 +223,7 @@ function todos() {
 const ACT = {souci: 'Un problème ?', vacances: 'Voir la fiche', test: 'Noter un test', eau: "Changer l'eau", crevettes: 'Accueillir', niveau: "J'ai complété", filtre: 'Mousse rincée', repas: 'Nourrir', photo: 'Photo', ask: 'Demander à Ebi', quetes: 'Mes tampons'};
 const PIC = {souci: 'alerte', vacances: 'livre', test: 'fiole', eau: 'seau', crevettes: 'crevette', niveau: 'goutte', filtre: 'mousse', repas: 'repas', photo: 'photo', ask: 'bulle', quetes: 'cuve'};
 // petite ligne d'état sous chaque case
-const hint = k => { const cap = s => s[0].toUpperCase() + s.slice(1), of = e => e ? cap(ago(e.t)) : 'Pas encore fait'; if (k === 'ask') return 'Pose ta question'; if (k === 'souci') return 'Trouver la cause'; if (k === 'test') return of(tests()[0]); if (k === 'photo') return of(shots()[0]); if (k === 'vacances') return 'Avant de partir'; if (k === 'crevettes') return 'Pas à pas'; if (k === 'quetes') return 'Ta collection'; return CARE.some(c => c.k === k) ? of(care(k).last) : of(log.find(e => e.kind === k)); };
+const hint = k => { const cap = s => s[0].toUpperCase() + s.slice(1), of = e => e ? cap(ago(e.t)) + par(e) : 'Pas encore fait'; if (k === 'ask') return 'Pose ta question'; if (k === 'souci') return 'Trouver la cause'; if (k === 'test') return of(tests()[0]); if (k === 'photo') return of(shots()[0]); if (k === 'vacances') return 'Avant de partir'; if (k === 'crevettes') return 'Pas à pas'; if (k === 'quetes') return 'Ta collection'; return CARE.some(c => c.k === k) ? of(care(k).last) : of(log.find(e => e.kind === k)); };
 // Ebi parle à l'ouverture, page par page, puis se tait une fois lue
 let spoken = '', pages = [], pg = 0, greet = false, met = false;
 function hello() {
@@ -249,6 +249,7 @@ function draw() {
   const two = a.a === 'eau' ? 'test' : 'eau', opts = [a.a, two, 'ask', 'souci'];
   const m = opts.map((k, i) => `<button class="px" data-do="${k}"${i ? '' : ' data-first'}><i>${K.icon(PIC[k])}</i><span>${ACT[k]}<small>${hint(k)}</small></span></button>`).join(''); if ($('#menu').dataset.m !== m) { $('#menu').innerHTML = m; $('#menu').dataset.m = m; }
   talk(a);
+  if (window.EBI_WEB && link === 'ok') { const n = todos().length; try { n ? navigator.setAppBadge?.(n).catch(() => {}) : navigator.clearAppBadge?.().catch(() => {}); } catch {} }
   const hud = (i, t, l) => `<span aria-label="${esc(l)}">${ico(i)}${esc(t)}</span>`;
   $('#chips').innerHTML = hud('soleil', `Jour ${day()}`, `Jour ${day()}`) + hud('crevette', `${cfg.shrimps}`, `${cfg.shrimps} crevettes`) + hud('goutte', `NO2 ${n ? fr(n.v) : '?'}`, `Nitrites : ${n ? fr(n.v) : 'à tester'}`) + hud('lampe', light ? `→ ${end}h` : `${cfg.on}h`, light ? `Lampe allumée jusqu'à ${end} h` : `Lampe à ${cfg.on} h`);
   const td = todos().length; $('#bell-n').hidden = !td; $('#bell-n').textContent = td; $('#b-bell').setAttribute('aria-label', `Notifications : ${td}`);
@@ -283,7 +284,7 @@ function panel() {
   el.innerHTML = `<h2>${cfg.shrimps ? 'Suivi de la cuve' : 'Le cyclage'}</h2>
   <div class="feu px"><i style="--p:${feu[0]}%${feu[3] ? ';--f:#c9382b' : ''}"></i><div><b class="n">${feu[1]}</b><p>${feu[2]}</p></div></div>
   ${cfg.shrimps ? '' : `<ul class="cond px">${c.map(x => `<li><span class="tick ${x.ok ? 'on' : ''}">${x.ok ? '✓' : ''}</span><span>${x.n}</span><em>${x.d}</em></li>`).join('')}</ul>${ok === 4 ? '<div class="foot"><button class="gel green" data-do="crevettes">Accueillir mes crevettes</button></div>' : ''}`}
-  <h3>Entretien</h3><ul class="cond px">${CARE.map(c => { const r = care(c.k), late = r.left <= 0; return `<li><span>${c.n}<small class="${late ? 'v-mid' : 'muted'}">${late ? 'À faire' : `Dans ${r.left} jour${r.left > 1 ? 's' : ''}`}${r.last ? `, dernier ${ago(r.last.t)}` : ''}</small></span><button class="gel ${late ? 'green' : 'pale'}" data-do="${c.k}">${c.b}</button></li>`; }).join('')}</ul>
+  <h3>Entretien</h3><ul class="cond px">${CARE.map(c => { const r = care(c.k), late = r.left <= 0; return `<li><span>${c.n}<small class="${late ? 'v-mid' : 'muted'}">${late ? 'À faire' : `Dans ${r.left} jour${r.left > 1 ? 's' : ''}`}${r.last ? `, dernier ${ago(r.last.t)}${par(r.last)}` : ''}</small></span><button class="gel ${late ? 'green' : 'pale'}" data-do="${c.k}">${c.b}</button></li>`; }).join('')}</ul>
   <h3>Dernières mesures</h3>
   <div class="vals">${Object.entries(P).map(([k, p]) => { const l = lastV(k); return `<button class="px" data-param="${k}" aria-pressed="${k === param}"><small>${p.n}</small><b class="n">${l ? fr(l.v) : '?'}</b><span class="st ${l ? 'v-' + tone(k, l.v) : 'muted'}">${l ? verdict(k, l.v) : 'à tester'}</span></button>`; }).join('')}</div>
   <div class="lcd px" id="lcd"></div><p class="muted" style="margin-top:12px">${P[param].why}</p>
@@ -297,7 +298,8 @@ function foot() { const e = $('#link'); if (e) e.textContent = link === 'ok' ? '
 const label = e => e.kind === 'test' ? Object.entries(e.v || {}).filter(([k]) => P[k]).map(([k, v]) => `${P[k].s} ${fr(v)}`).join(' · ') : e.kind === 'eau' ? `Eau changée : ${fr(e.l)} L, ${fr(e.ml)} ml d'AquaSafe` : e.kind === 'niveau' ? 'Eau évaporée complétée' : e.kind === 'filtre' ? 'Mousse du filtre rincée' : e.kind === 'photo' ? 'Photo de la cuve' : e.kind === 'repas' ? 'Repas donné' : e.kind === 'mue' ? `Mue trouvée${name(e.who)}` : e.kind === 'naissance' ? `Naissance : environ ${+e.n || 0} bébés` : e.kind === 'perte' ? `Une crevette perdue${e.nom ? ' : ' + e.nom : ''}` : e.text;
 const name = id => { const c = log.find(x => x.id === id); return c ? ' : ' + c.name : ''; };
 const diary = () => log.filter(e => e.kind !== 'crev');
-const entry = e => `<li><div><time>${nice(e.t)}</time>${esc(label(e))}</div><button class="x" data-del="${esc(e.id)}">${armed === e.id ? 'Confirmer' : 'Effacer'}</button></li>`;
+const par = e => e?.by ? ', par ' + esc(e.by) : '';
+const entry = e => `<li><div><time>${nice(e.t)}${par(e)}</time>${esc(label(e))}</div>${e.lock ? '' : `<button class="x" data-del="${esc(e.id)}">${armed === e.id ? 'Confirmer' : 'Effacer'}</button>`}</li>`;
 /* la courbe, dessinée point par point sur un petit écran */
 function chart() {
   const s = $('#lcd'); if (!s) return; const p = P[param], d = series(param).reverse().slice(-40), C = 46, R = 17;
@@ -360,16 +362,50 @@ async function connectAssets() { try { assets = await HOST()?.use?.('assets') ||
 
 /* ---------- fenêtres ---------- */
 const dlg = $('#dlg'), form = $('#dform'); let draft = null;
+/* équipe, notifications et sauvegarde, en bas des réglages */
+const cloudZone = () => {
+  const C = EbiCloud, t = C.team, H = (h, p) => `<h3 style="margin-top:24px">${h}</h3><p class="muted" style="margin-top:8px">${p}</p>`, B = (id, txt, c = '') => `<div class="foot"><button type="button" class="gel ${c}" id="${id}">${txt}</button></div>`;
+  if (!C.on) return H('Ma sauvegarde', 'Garde ton carnet et tes photos en sécurité, sur tous tes appareils.') + B('cl-open', 'Connecter ma sauvegarde') + H('On t\'a invité ?', 'Entre le code reçu pour t\'occuper de la même cuve.') + B('cl-join', 'Rejoindre un aquarium', 'pale');
+  const list = t.length > 1 ? `<ul class="cond px" style="margin-top:12px">${t.map(m => `<li><span>${esc(m.name)}<small class="muted">${m.me ? 'Toi' : m.boss ? 'Propriétaire de la cuve' : 'Coéquipier'}</small></span>${!C.mate && !m.me ? `<button type="button" class="gel pale" id="cl-rm-${esc(m.id)}">Retirer</button>` : ''}</li>`).join('')}</ul>` : '';
+  const boss = t.find(m => m.boss)?.name || 'quelqu\'un';
+  return `<div id="cl-push"></div>` + (C.mate ? H('Aquarium partagé', `Tu t'occupes de la cuve de ${esc(boss)}. Ses réglages restent à son nom.`) + list + B('cl-quit', 'Quitter cet aquarium', 'pale')
+    : H('À plusieurs', t.length > 1 ? 'Vous vous occupez de la même cuve.' : 'Invite la personne qui vit avec toi : vous verrez la même cuve et le même carnet.') + list + B('cl-inv', 'Inviter quelqu\'un') + H('Ma sauvegarde', 'Connecté avec ' + esc(C.mail)) + B('cl-out', 'Se déconnecter', 'pale'));
+};
+async function pushZone() {
+  const s = await EbiCloud.push.state(), z = $('#cl-push'); if (!z) return; const ios = /iPhone|iPad/.test(navigator.userAgent) && !navigator.standalone;
+  z.innerHTML = `<h3 style="margin-top:24px">Notifications</h3><p class="muted" style="margin-top:8px">${s === 'oui' ? `Un rappel vers 18 h s'il y a quelque chose à faire${EbiCloud.team.length > 1 ? ', et un mot quand l\'autre note quelque chose' : ''}.` : s === 'bloqué' ? 'Elles sont bloquées. Autorise Ebi dans les réglages de ton téléphone, puis Notifications.' : s === 'non' ? (ios ? 'Ajoute d\'abord Ebi à ton écran d\'accueil, puis ouvre-la de là.' : 'Ce navigateur ne sait pas recevoir de notifications.') : 'Reçois un rappel quand la cuve a besoin de toi, avec une pastille sur l\'icône.'}</p>${s === 'à activer' ? '<div class="foot"><button type="button" class="gel green" id="cl-bell">Activer les notifications</button></div>' : s === 'oui' ? '<div class="foot"><button type="button" class="gel pale" id="cl-mute">Couper les notifications</button></div>' : ''}`;
+}
+const teamView = (mode, code = '') => {
+  const me = EbiCloud.team.find(m => m.me)?.name || '';
+  if (mode === 'inv') return open(`<h2>Inviter quelqu'un</h2><p>Je prépare un code pour une seule personne, valable 7 jours.</p><label class="f one" for="cl-n"><span>Ton prénom, pour signer tes notes</span><input id="cl-n" maxlength="20" autocomplete="given-name" value="${esc(me)}"></label><p id="cl-msg" role="status" style="min-height:1.4em;font-weight:600"></p><div class="foot"><button type="button" class="gel green" id="cl-mk">Créer le code</button></div>`);
+  if (mode === 'code') return open(`<h2>Ton code</h2><div class="px" style="margin:14px 3px;padding:18px 10px;text-align:center;font:400 46px/1 var(--px);letter-spacing:.06em" id="cl-code">${esc(code)}</div><ol class="steps" style="margin:0;padding-left:1.3em"><li>Envoie le message à la personne.</li><li>Elle ouvre le lien et ajoute Ebi à son écran d'accueil.</li><li>Elle ouvre Ebi et entre ce code.</li></ol><div class="foot" style="margin-top:12px"><button type="button" class="gel green" id="cl-send">Envoyer l'invitation</button></div><p class="muted">Ce code sert une seule fois. Si tu en crées un autre, celui-ci ne marchera plus.</p>`);
+  const need = /iPhone|iPad/.test(navigator.userAgent) && !navigator.standalone;
+  open(`<h2>Rejoindre un aquarium</h2>${need ? `<p><b>D'abord, installe Ebi :</b> touche Partager, puis « Sur l'écran d'accueil ». Ouvre ensuite Ebi depuis ton écran d'accueil et entre le code là-bas.</p>${code ? `<div class="px" style="margin:12px 3px;padding:14px 10px;text-align:center;font:400 42px/1 var(--px)">${esc(code)}</div>` : ''}<p class="muted">Si tu l'entres ici, Ebi restera dans Safari, et le code ne marchera plus sur l'écran d'accueil.</p>` : '<p>Entre le code reçu et ton prénom. Pas besoin de mot de passe.</p>'}<label class="f one" for="cl-c"><span>Le code</span><input id="cl-c" maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false" value="${need ? '' : esc(code)}"></label><label class="f one" for="cl-n"><span>Ton prénom</span><input id="cl-n" maxlength="20" autocomplete="given-name"></label><p id="cl-msg" role="status" style="min-height:1.4em;font-weight:600"></p><div class="foot"><button type="button" class="gel ${need ? 'pale' : 'green'}" id="cl-enter">${need ? 'Entrer le code ici quand même' : 'Rejoindre'}</button></div>`);
+};
+const forget = () => { for (const k of ['cfg', 'log', 'pend', 'run']) localStorage.removeItem('mue.' + k); location.replace(location.pathname); };
+addEventListener('ebi:parti', () => { EbiCloud.logout().then(forget); });
+async function teamDo(b) {
+  const say = t => { const e = $('#cl-msg'); if (e) e.textContent = t; }, sure = () => { if (b.textContent === 'Confirmer') return true; b.textContent = 'Confirmer'; return false; }, name = $('#cl-n')?.value.trim() || '';
+  if (b.id === 'cl-inv') return teamView('inv'); if (b.id === 'cl-join') return teamView('join');
+  if (b.id === 'cl-mk') { if (!name) return say('Écris ton prénom.'); b.disabled = true; say('Un instant…'); const r = await EbiCloud.invite(name); b.disabled = false; if (r.bad) return say(r.bad); EbiCloud.refresh(); return teamView('code', r.data.slice(0, 4) + '-' + r.data.slice(4)); }
+  if (b.id === 'cl-send') { const c = $('#cl-code').textContent, text = `Viens t'occuper de l'aquarium avec moi ! Ouvre ce lien dans Safari, ajoute Ebi à ton écran d'accueil, puis entre le code ${c} dans Ebi.`, url = location.origin + location.pathname + '#code=' + c; try { if (navigator.share) await navigator.share({title: 'Ebi', text, url}); else { await navigator.clipboard.writeText(text + ' ' + url); toast('Invitation copiée'); } } catch {} return; }
+  if (b.id === 'cl-enter') { const c = $('#cl-c').value.replace(/[^a-z0-9]/gi, ''); if (c.length !== 8) return say('Le code fait 8 caractères.'); if (!name) return say('Écris ton prénom.'); if (diary().length && !sure()) return say('Les notes déjà prises sur ce téléphone seront remplacées par celles de la cuve partagée. Touche Confirmer.'); b.disabled = true; say('Un instant…'); const r = await EbiCloud.join(c, name); b.disabled = false; if (r.bad) return say(r.bad); say('Bienvenue dans l\'équipe !'); return setTimeout(forget, 700); }
+  if (b.id.startsWith('cl-rm-')) { if (!sure()) return; const r = await EbiCloud.remove(b.id.slice(6)); toast(r.bad || 'Retiré de l\'équipe'); $('#cl-zone').innerHTML = cloudZone(); return pushZone(); }
+  if (b.id === 'cl-quit') { if (!sure()) return; const me = EbiCloud.team.find(m => m.me), r = await EbiCloud.remove(me.id); if (r.bad) return toast(r.bad); await EbiCloud.logout(); return forget(); }
+  if (b.id === 'cl-bell') { b.disabled = true; const r = await EbiCloud.push.on(); toast(r.bad || 'Notifications activées'); return pushZone(); }
+  if (b.id === 'cl-mute') { await EbiCloud.push.off(); toast('Notifications coupées'); return pushZone(); }
+}
 /* connexion à la sauvegarde en ligne */
 const cloudView = (mode = 'in', mail = '', msg = '') => {
   const T = {in: ['Ma sauvegarde', 'Se connecter'], up: ['Créer mon compte', 'Créer le compte'], lost: ['Mot de passe oublié', 'Recevoir le lien'], neuf: ['Nouveau mot de passe', 'Enregistrer']}[mode];
   open(`<h2>${T[0]}</h2><p>${mode === 'in' ? 'Connecte-toi pour retrouver ton carnet et tes photos.' : mode === 'up' ? 'Choisis un mot de passe rien que pour Ebi, de 8 caractères ou plus. Ton iPhone peut en proposer un et le retenir.' : mode === 'lost' ? 'Je t\'envoie un lien pour en choisir un autre.' : 'Choisis-en un nouveau, de 8 caractères ou plus.'}</p>${mode === 'neuf' ? '' : `<label class="f one" for="cl-m"><span>Ton e-mail</span><input id="cl-m" type="email" name="email" autocomplete="username" inputmode="email" autocapitalize="off" value="${esc(mail)}"></label>`}${mode === 'lost' ? '' : `<label class="f one" for="cl-p"><span>Mot de passe</span><input id="cl-p" type="password" name="password" autocomplete="${mode === 'in' ? 'current-password' : 'new-password'}"></label>`}<p id="cl-msg" role="status" style="min-height:1.4em;font-weight:600">${esc(msg)}</p><div class="foot"><button type="button" class="gel green" id="cl-go" data-m="${mode}">${T[1]}</button></div>${mode === 'in' ? '<div class="foot"><button type="button" class="gel pale" id="cl-up">Créer un compte</button><button type="button" class="gel pale" id="cl-lost">Oublié ?</button></div>' : mode === 'neuf' ? '' : '<div class="foot"><button type="button" class="gel pale" id="cl-in">J\'ai déjà un compte</button></div>'}`);
 };
 async function cloudDo(b) {
+  if (/^cl-(inv|join|mk|send|enter|rm-.*|quit|bell|mute)$/.test(b.id)) return teamDo(b);
   const mail = $('#cl-m')?.value.trim() || '', pass = $('#cl-p')?.value || '', say = t => { const e = $('#cl-msg'); if (e) e.textContent = t; };
   if (b.id === 'cl-open' || b.id === 'cl-in') return cloudView('in', mail);
   if (b.id === 'cl-up' || b.id === 'cl-lost') return cloudView(b.id.slice(3), mail);
-  if (b.id === 'cl-out') { if (b.textContent !== 'Confirmer') { b.textContent = 'Confirmer'; return; } if (Object.keys(pend).length) return toast('Attends la fin de la sauvegarde, puis réessaie'); const r = await EbiCloud.logout(); if (r.bad) return toast(r.bad); for (const k of ['cfg', 'log', 'pend', 'run']) localStorage.removeItem('mue.' + k); return location.reload(); }
+  if (b.id === 'cl-out') { if (b.textContent !== 'Confirmer') { b.textContent = 'Confirmer'; return; } if (Object.keys(pend).length) return toast('Attends la fin de la sauvegarde, puis réessaie'); const r = await EbiCloud.logout(); if (r.bad) return toast(r.bad); return forget(); }
   const m = b.dataset.m; if (m !== 'neuf' && !/^\S+@\S+\.\S+$/.test(mail)) return say('Écris ton adresse e-mail.'); if (m !== 'lost' && pass.length < 8) return say(m === 'in' ? 'Écris ton mot de passe.' : 'Il faut au moins 8 caractères.');
   b.disabled = true; say('Un instant…'); const r = await (m === 'in' ? EbiCloud.login(mail, pass) : m === 'up' ? EbiCloud.signup(mail, pass) : m === 'lost' ? EbiCloud.forgot(mail) : EbiCloud.password(pass)); b.disabled = false;
   if (r.bad) return say(r.bad);
@@ -378,7 +414,9 @@ async function cloudDo(b) {
   say('Connecté !'); setTimeout(() => location.reload(), 500);
 }
 addEventListener('ebi:motdepasse', () => cloudView('neuf'));
-const open = html => { form.innerHTML = `<button class="gel pale close" value="x">Fermer</button>${html}`; if (!dlg.open) { dlg.showModal(); SFX.pick(); } dlg.scrollTop = 0; };
+let touch = false; addEventListener('pointerdown', e => { touch = e.pointerType === 'touch'; }, true); addEventListener('keydown', () => { touch = false; }, true);
+dlg.tabIndex = -1;
+const open = html => { form.innerHTML = `<button class="gel pale close" value="x">Fermer</button>${html}`; if (!dlg.open) { dispatchEvent(new Event('ebi:panneau')); dlg.showModal(); if (touch) dlg.focus({preventScroll: true}); SFX.pick(); } dlg.scrollTop = 0; };
 const toast = (m, ms = 2600) => { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toast.k); toast.k = setTimeout(() => t.classList.remove('on'), ms); };
 const when = id => `<label class="f" for="${id}"><span>Autre jour ?</span><input type="date" id="${id}" max="${iso(Date.now())}" min="${cfg.start}"></label>`;
 const stamp = id => { const v = $('#' + id)?.value; return v && v !== iso(Date.now()) ? local(v) : Date.now(); };
@@ -427,8 +465,9 @@ const DO = {
     <label class="f" for="n-crev"><span>Combien ?</span><input id="n-crev" type="number" inputmode="numeric" min="0" max="60" value="${cfg.shrimps || 8}"></label><div class="foot"><button type="button" class="gel pale" id="ok-crev">Déjà dedans</button><button type="button" class="gel green" data-do="jour">Pas à pas</button></div>`);
   },
   set() {
+    const mate = !!window.EbiCloud?.mate; if (mate) setTimeout(() => form.querySelectorAll('.place,[for=s-start],[for=s-on],[for=s-hours],[for=s-heat],[for=s-l],[for=s-plant],[for=s-c0],[for=s-c1],[for=s-c2]').forEach(x => { x.style.display = 'none'; }), 0);
     const hours = Array.from({length: 24}, (_, i) => `<option value="${i}" ${i === cfg.on ? 'selected' : ''}>${i} h</option>`).join('');
-    open(`<h2>Réglages</h2><p style="margin-top:8px">Décor</p><div class="place">${[['salon', 'Mon salon'], ['ilot', "L'îlot"]].map(([k, n]) => `<button type="button" class="gel ${cfg.place === k ? '' : 'pale'}" data-place="${k}" aria-pressed="${cfg.place === k}">${n}</button>`).join('')}</div><label class="f" for="s-start"><span>Mise en eau</span><input type="date" id="s-start" value="${esc(cfg.start)}" max="${iso(Date.now())}"></label>
+    open(`<h2>Réglages</h2>${mate ? '' : '<p style="margin-top:8px">Décor</p>'}<div class="place">${[['salon', 'Mon salon'], ['ilot', "L'îlot"]].map(([k, n]) => `<button type="button" class="gel ${cfg.place === k ? '' : 'pale'}" data-place="${k}" aria-pressed="${cfg.place === k}">${n}</button>`).join('')}</div><label class="f" for="s-start"><span>Mise en eau</span><input type="date" id="s-start" value="${esc(cfg.start)}" max="${iso(Date.now())}"></label>
     <label class="f" for="s-on"><span>La lampe s'allume à</span><select id="s-on">${hours}</select></label>
     <label class="f" for="s-hours"><span>Durée d'éclairage (h)</span><input type="number" id="s-hours" min="1" max="12" value="${+cfg.hours}"></label>
     <label class="f" for="s-heat"><span>Chauffage réglé sur (°C)</span><input type="number" id="s-heat" min="18" max="28" step=".5" value="${+cfg.heat}"></label>
@@ -437,7 +476,7 @@ const DO = {
     <label class="f" for="s-crev"><span>Crevettes dans la cuve</span><input type="number" id="s-crev" min="0" max="60" value="${+cfg.shrimps}"></label>
     ${cfg.names.map(n => OLD[n] || n).map((n, i) => `<label class="f" for="s-c${i}"><span>${['Chat blanc et noir', 'Chat tigré', 'Chat roux'][i]}</span><input id="s-c${i}" maxlength="16" autocomplete="off" value="${esc(n)}"></label>`).join('')}
     ${[['s-cats', 'Chats dans le décor', cfg.cats, [['1', 'Oui'], ['', 'Non']]], ['s-sound', 'Sons', cfg.sound, [['1', 'Activés'], ['', 'Coupés']]], ['s-sky', 'Ciel', cfg.sky, [['heure', "À l'heure réelle"], ['jour', 'Toujours le jour']]], ['s-look', 'Image', cfg.look, LOOKS]].map(([id, n, v, o]) => `<label class="f" for="${id}"><span>${n}</span><select id="${id}">${o.map(([k, t]) => `<option value="${k}" ${k === (v === true ? '1' : v || '') ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`).join('')}
-    <div class="foot"><button type="button" class="gel green" id="ok-set">Enregistrer</button></div>${window.EbiCloud ? `<h3 style="margin-top:22px">Ma sauvegarde</h3><p class="muted" style="margin-top:8px">${EbiCloud.mail ? 'Connecté avec ' + esc(EbiCloud.mail) : 'Garde ton carnet et tes photos en sécurité, sur tous tes appareils.'}</p><div class="foot"><button type="button" class="gel ${EbiCloud.mail ? 'pale' : ''}" id="${EbiCloud.mail ? 'cl-out' : 'cl-open'}">${EbiCloud.mail ? 'Se déconnecter' : 'Connecter ma sauvegarde'}</button></div>` : ''}`);
+    <div class="foot"><button type="button" class="gel green" id="ok-set">Enregistrer</button></div><div id="cl-zone">${window.EbiCloud ? cloudZone() : ''}</div>`); if (window.EbiCloud?.on) pushZone();
   },
   async copy() {
     const txt = `Ebi, jour ${day()}\n` + diary().map(e => `${iso(e.t)} : ${label(e)}`).join('\n');
@@ -790,6 +829,7 @@ const pins = [...$('#pins').children];
 try {
   Scene3D.init($('#c'), {pick: info, event: k => { if (tab !== 'cuve') return; SFX.miaou(); toast('Oups… ce n\'est pas moi.', 3000); found(k); }, frame: at => { if (!explore) return; for (const b of pins) { const p = at(b.dataset.part); b.hidden = !p; if (p) b.style.transform = `translate(${p.x}px,${p.y - 22}px)`; } }});
 } catch (err) { console.error(err); $('#c').hidden = true; toast("La 3D ne s'affiche pas sur cet appareil, le reste fonctionne."); }
+if (window.EbiCloud) addEventListener('load', () => EbiCloud.ready.then(() => { const c = /^#code=([A-Z0-9-]{8,9})$/i.exec(location.hash)?.[1]; if (c && !EbiCloud.on) setTimeout(() => teamView('join', c), 2600); }));
 const start = d => { if (TABS.includes(d?.tab)) tab = d.tab; setTab(tab);
   const open = () => { try { Scene3D.intro(); } catch {} K.wipe(() => { $('#splash')?.remove(); setTimeout(draw, matchMedia('(prefers-reduced-motion:reduce)').matches ? 0 : 1700); }); };
   setTimeout(open, 650); if (d?.draft) { DO.test(); for (const k in d.draft) mark(k, d.draft[k]); } };

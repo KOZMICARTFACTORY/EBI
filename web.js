@@ -2,8 +2,12 @@
 window.EBI_WEB = true;
 // Installée sur iPhone, la page est plus courte que l'écran : on lui rend la hauteur manquante, et on s'écarte du flou de la barre d'état
 if (navigator.standalone) {
-  const R = document.documentElement, fit = () => { if (document.activeElement?.matches?.('input,textarea,select')) return; const wide = innerWidth > innerHeight, H = wide ? Math.min(screen.width, screen.height) : Math.max(screen.width, screen.height), gap = H - innerHeight; if (gap > 0 && gap < 120) { R.style.setProperty('--H', H + 'px'); R.style.setProperty('--gap', gap + 'px'); } else { R.style.removeProperty('--H'); R.style.removeProperty('--gap'); } };
-  R.style.setProperty('--st', 'calc(env(safe-area-inset-top, 0px) + 12px)'); fit(); addEventListener('resize', fit); addEventListener('load', () => setTimeout(fit, 600)); addEventListener('focusout', () => setTimeout(() => { scrollTo(0, 0); fit(); }, 300));
+  const R = document.documentElement, probe = document.createElement('i'); probe.style.cssText = 'position:fixed;left:0;bottom:0;width:1px;height:1px;visibility:hidden;pointer-events:none';
+  // l'écart réel entre le bas de l'écran et le bas des éléments fixes, mesuré et non supposé
+  const gap = () => { const H = parseFloat(R.style.getPropertyValue('--H')); if (!H) return R.style.removeProperty('--gap'); if (!probe.isConnected) document.body?.append(probe); const g = H - probe.getBoundingClientRect().bottom; R.style.setProperty('--gap', (g > 2 && g < 120 ? g : 0) + 'px'); };
+  const fit = () => { if (document.activeElement?.matches?.('input,textarea,select')) return; const wide = innerWidth > innerHeight, H = wide ? Math.min(screen.width, screen.height) : Math.max(screen.width, screen.height), d = H - innerHeight; if (d >= 0 && d < 120) R.style.setProperty('--H', H + 'px'); else R.style.removeProperty('--H'); gap(); };
+  R.style.setProperty('--st', 'calc(env(safe-area-inset-top, 0px) + 12px)'); fit(); addEventListener('resize', fit); addEventListener('ebi:panneau', gap); addEventListener('load', () => { fit(); setTimeout(fit, 600); setTimeout(fit, 2500); }); addEventListener('focusout', () => setTimeout(() => { if (!document.activeElement?.matches?.('input,textarea,select')) { scrollTo(0, 0); fit(); } }, 300));
+  for (const t of ['gesturestart', 'gesturechange']) document.addEventListener(t, e => e.preventDefault(), {passive: false}); // pas de loupe sur toute la page
 }
 (() => {
   const kind = c => c <= 1 ? 'clear' : c === 2 ? 'partly' : c === 3 ? 'cloudy' : c <= 48 ? 'fog' : c <= 57 ? 'drizzle' : c === 66 || c === 67 ? 'sleet' : c <= 65 || (c >= 80 && c <= 82) ? 'rain' : c <= 86 ? 'snow' : 'storm';

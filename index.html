@@ -35,7 +35,7 @@ p{margin:0}button,input,select{font:inherit;color:inherit}button{cursor:pointer;
 .dots{background:radial-gradient(#e4d9bf 2px,#0000 2.4px) 0 0/12px 12px,#f5efe0}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 /* case visée : au doigt (.on) ou à la souris */
-#menu{touch-action:none}#menu button,.pick button,.opts button{-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}
+body{touch-action:manipulation}dialog:focus{outline:0}#menu{touch-action:none}#menu button,.pick button,.opts button{-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}
 #menu button.on.on,.pick button.on.on,.opts button.on.on,#b-aqua.on.on,#b-ebi.on.on{background:#8fc3e6;color:var(--ink)}#menu button.on.on i{background:var(--ink);color:#fff}#menu button.on.on small,.opts button.on.on small{color:var(--ink)}
 @media(hover:hover){#menu button:hover:hover,.pick button:hover:hover,.opts button:hover:hover,#b-aqua:hover:hover,#b-ebi:hover:hover{background:#8fc3e6;color:var(--ink)}#menu button:hover:hover i{background:var(--ink);color:#fff}#menu button:hover:hover small,.opts button:hover:hover small{color:var(--ink)}}
 </style>

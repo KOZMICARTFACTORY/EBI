@@ -395,14 +395,14 @@ window.Scene3D = (() => {
   }
   function controls() {
     const ps = new Map(); let moved = 0, pinch = 0;
-    canvas.addEventListener('pointerdown', e => { canvas.setPointerCapture(e.pointerId); ps.set(e.pointerId, [e.clientX, e.clientY]); if (ps.size === 1) moved = 0; L.hold = true; yawTo = null; vy = 0; pinch = 0; });
+    canvas.addEventListener('pointerdown', e => { if (e.isPrimary) ps.clear(); /* un doigt dont le lever s'est perdu ne doit pas compter */ try { canvas.setPointerCapture(e.pointerId); } catch {} ps.set(e.pointerId, [e.clientX, e.clientY]); if (ps.size === 1) moved = 0; L.hold = true; yawTo = null; vy = 0; pinch = 0; });
     canvas.addEventListener('pointermove', e => {
       const o = ps.get(e.pointerId); if (!o) return; const dx = e.clientX - o[0], dy = e.clientY - o[1]; ps.set(e.pointerId, [e.clientX, e.clientY]); idle = 0;
       if (ps.size === 1) { moved += Math.abs(dx) + Math.abs(dy); vy = -dx * .006; yaw += vy; pitch = clamp(pitch + dy * .005, .02, 1.05); }
       else { moved = 99; const [a, b] = [...ps.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pinch) zoom = clamp(zoom * d / pinch, .45, 2.6); pinch = d; }
     });
     const up = e => { if (!ps.delete(e.pointerId)) return; pinch = 0; L.hold = ps.size > 0; if (e.type === 'pointerup' && moved < 8 && !ps.size) tap(e); };
-    canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up);
+    canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up); canvas.addEventListener('lostpointercapture', up); const drop = () => { ps.clear(); pinch = 0; L.hold = false; }; addEventListener('blur', drop); document.addEventListener('visibilitychange', drop);
     canvas.addEventListener('wheel', e => { e.preventDefault(); zoom = clamp(zoom * Math.exp(-e.deltaY * .001), .45, 2.6); }, {passive: false});
     canvas.addEventListener('keydown', e => { const k = {ArrowLeft: -.2, ArrowRight: .2}[e.key]; if (k) { yaw += k; e.preventDefault(); } });
   }

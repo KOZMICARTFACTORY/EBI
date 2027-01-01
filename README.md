@@ -11,6 +11,6 @@ Site statique, sans étape de construction : ouvrir `index.html` depuis un serve
 
 - `cloud.js` : sauvegarde en ligne ([Supabase](https://supabase.com), bibliothèque `supabase-js` 2.121.0, licence MIT)
 
-Sans compte, les données restent dans le navigateur. Avec un compte, chacun ne peut lire que les siennes : `supabase/` contient les règles de la base.
+Sans compte, les données restent dans le navigateur. Avec un compte, chacun ne lit que les siennes, avec celles de la cuve qu'il partage : la base de données le vérifie.
 
 Polices : Jersey 15, Dela Gothic One et Hind (licence SIL OFL, voir `fonts/`).
