@@ -9,6 +9,7 @@ Site statique, sans étape de construction : ouvrir `index.html` depuis un serve
 - `app.js` : carnet, conseils et écrans
 - `web.js`, `sw.js` : météo ([Open-Meteo](https://open-meteo.com)), installation et mode hors connexion
 
+- `thermometre/` : manuel, programme et page d'installation du thermomètre ESP32
 - `cloud.js` : sauvegarde en ligne ([Supabase](https://supabase.com), bibliothèque `supabase-js` 2.121.0, licence MIT)
 
 Sans compte, les données restent dans le navigateur. Avec un compte, chacun ne lit que les siennes, avec celles de la cuve qu'il partage : la base de données le vérifie.

@@ -80,7 +80,23 @@ addEventListener('ebi:meteo', e => { sky = e.detail; draw(); }); // version web 
 const day = () => Math.max(1, since(local(cfg.start)) + 1);
 const tests = () => log.filter(e => e.kind === 'test');
 const series = k => tests().filter(e => e.v?.[k] != null).map(e => ({t: e.t, v: e.v[k]}));
-const lastV = k => series(k)[0] || null;
+/* thermomètre connecté : dernière mesure, et la courbe des 24 dernières heures */
+let sonde = null, hist = [], histAt = 0;
+const fresh = () => !!sonde?.seen && Date.now() - Date.parse(sonde.seen) < 15 * 6e4;
+const live = () => fresh() && !sonde.mute && sonde.c != null ? {t: Date.parse(sonde.seen), v: Math.round(sonde.c * 10) / 10} : null;
+const deg = v => Number(v).toFixed(1).replace('.', ',');
+const mins = t => { const m = Math.max(0, Math.round((Date.now() - t) / 6e4)); return m < 1 ? "à l'instant" : m < 60 ? `il y a ${m} min` : m < 1440 ? `il y a ${Math.round(m / 60)} h` : ago(t); };
+function sondeSay() {
+  if (!sonde?.seen) return null; const t = Date.parse(sonde.seen);
+  if (Date.now() - t > 36e5) return {s: 'late', h: 'Le thermomètre se tait', p: `Dernière nouvelle ${mins(t)}. Vérifie sa prise et le Wi-Fi. La télé a peut-être coupé son port USB.`, a: 'souci'};
+  if (!sonde.odd || !sonde.odd_since || Date.now() - Date.parse(sonde.odd_since) < 9e5) return null;
+  if (sonde.odd === 'froid') return {s: 'bad', h: `L'eau refroidit : ${deg(sonde.c)} °C`, p: "Vérifie que le chauffage est branché, allumé et bien sous l'eau. Ne verse pas d'eau chaude : elle doit remonter doucement.", a: 'souci'};
+  if (sonde.odd === 'chaud') return {s: 'bad', h: `Eau trop chaude : ${deg(sonde.c)} °C`, p: "Éteins la lampe et aère la pièce. Si le chauffage ne s'arrête plus, débranche-le.", a: 'souci'};
+  return sonde.odd === 'sonde' ? {s: 'late', h: 'La sonde ne répond plus', p: 'Le thermomètre est allumé, mais ne lit plus la sonde. Vérifie les trois fils.', a: 'souci'} : null;
+}
+async function histLoad() { if (!sonde || !window.EbiCloud || Date.now() - histAt < 3e5) return; histAt = Date.now(); const h = await EbiCloud.probe.history(24); if (h) { hist = h; if (param === 'temp') chart(); } }
+addEventListener('ebi:sonde', e => { const had = !!sonde?.seen; sonde = e.detail; if (!sonde) { hist = []; histAt = 0; } else if (!had && sonde.seen) param = 'temp'; if (sonde?.seen) histLoad(); draw(); thLive(); });
+const lastV = k => (k === 'temp' && live()) || series(k)[0] || null;
 const waterLast = () => log.find(e => e.kind === 'eau');
 /* entretien : dernier geste, délai en jours. Changer l'eau remet aussi le niveau à jour. */
 const CARE = [
@@ -102,6 +118,7 @@ const conds = () => {
 };
 const lit = () => { const d = new Date(), h = d.getHours() + d.getMinutes() / 60, x = (h - cfg.on + 24) % 24; return x < cfg.hours; };
 function today() {
+  const th = sondeSay(); if (th?.s === 'bad') return th;
   const tr = trip(); if (tr?.on && !(cfg.shrimps && poison())) return {s: 'ok', h: 'Bonnes vacances !', p: `Je ne te dérange pas. Retour ${day2(tr.b)}.`, a: 'vacances'};
   if (tr?.back && since(tests()[0]?.t || 0) > 0) return {s: 'late', h: 'Bon retour !', p: "Complète le niveau, regarde si tout coule, puis teste l'eau.", a: 'test'};
   const nh = lastV('nh4'), no = lastV('no2'), t = tests()[0], stocked = cfg.shrimps > 0, w = waterLast(), wd = w ? since(w.t) : since(local(cfg.start)), td = t ? since(t.t) : 999;
@@ -111,6 +128,7 @@ function today() {
     if (w && w.t > last) return {s: 'bad', h: "Reteste l'eau", p: "Tu as changé de l'eau depuis le mauvais test. Vérifie NH₄ et NO₂ maintenant.", a: 'test'};
     return {s: 'bad', h: "Change 2 à 3 L d'eau", p: "L'eau est toxique pour tes crevettes. Arrête aussi de nourrir, puis reteste demain.", a: 'eau'};
   }
+  if (th) return th;
   if (!t) return {s: 'unknown', h: 'Fais ton premier test', p: "Teste surtout NH₄ et NO₂. Je t'explique chaque valeur, et la crevette attend dans sa bulle.", a: 'test'};
   const small = care('niveau').left <= 0 ? {s: stocked ? 'ok' : 'cycle', h: "Vérifie le niveau d'eau", p: "Si l'eau descend sous la grille, la pompe se retrouve à sec. Complète, de préférence avec de l'eau osmosée.", a: 'niveau'}
     : care('filtre').left <= 0 ? {s: stocked ? 'ok' : 'cycle', h: 'Rince la mousse', p: "Presse-la dans l'eau retirée de la cuve, jamais sous le robinet. Ne touche pas aux billes le même jour.", a: 'filtre'} : null;
@@ -247,12 +265,12 @@ function talk(a) {
 function draw() {
   checkQuests();
   const a = today(), n = lastV('no2'), light = lit(), end = (cfg.on + cfg.hours) % 24;
-  const two = a.a === 'eau' ? 'test' : 'eau', opts = [a.a, two, 'ask', 'souci'];
+  const two = a.a === 'eau' ? 'test' : 'eau', opts = [a.a, two, 'ask', a.a === 'souci' ? 'test' : 'souci'];
   const m = opts.map((k, i) => `<button class="px" data-do="${k}"${i ? '' : ' data-first'}><i>${K.icon(PIC[k])}</i><span>${ACT[k]}<small>${hint(k)}</small></span></button>`).join(''); if ($('#menu').dataset.m !== m) { $('#menu').innerHTML = m; $('#menu').dataset.m = m; }
   talk(a);
   if (window.EBI_WEB && link === 'ok') { const n = todos().length; try { n ? navigator.setAppBadge?.(n).catch(() => {}) : navigator.clearAppBadge?.().catch(() => {}); } catch {} }
   const hud = (i, t, l) => `<span aria-label="${esc(l)}">${ico(i)}${esc(t)}</span>`;
-  $('#chips').innerHTML = hud('soleil', `Jour ${day()}`, `Jour ${day()}`) + hud('crevette', `${cfg.shrimps}`, `${cfg.shrimps} crevettes`) + hud('goutte', `NO2 ${n ? fr(n.v) : '?'}`, `Nitrites : ${n ? fr(n.v) : 'à tester'}`) + hud('lampe', light ? `→ ${end}h` : `${cfg.on}h`, light ? `Lampe allumée jusqu'à ${end} h` : `Lampe à ${cfg.on} h`);
+  $('#chips').innerHTML = hud('soleil', `Jour ${day()}`, `Jour ${day()}`) + hud('crevette', `${cfg.shrimps}`, `${cfg.shrimps} crevettes`) + hud('goutte', `NO2 ${n ? fr(n.v) : '?'}`, `Nitrites : ${n ? fr(n.v) : 'à tester'}`) + (sonde?.seen ? hud('thermo', live() ? deg(live().v) + '°' : '?', live() ? `Eau à ${deg(live().v)} degrés` : 'Thermomètre muet') : '') + hud('lampe', light ? `→ ${end}h` : `${cfg.on}h`, light ? `Lampe allumée jusqu'à ${end} h` : `Lampe à ${cfg.on} h`);
   const td = todos().length; $('#bell-n').hidden = !td; $('#bell-n').textContent = td; $('#b-bell').setAttribute('aria-label', `Notifications : ${td}`);
   K.set({sound: cfg.sound, ambient: cfg.sound && tab === 'cuve'});
   try { Scene3D.set({day: day(), status: a.s, light, shrimps: demo ? 8 : Math.min(cfg.shrimps, 24), babies: Math.min(babies(), 16), colors: team().map(e => tint(e.color)), decor: QUESTS.filter(q => cfg.quests?.[q.id]).map(q => q.id), look: cfg.look, place: cfg.place, cats: cfg.cats, sky: cfg.sky, wx: wxNow()?.c || '', plant: cfg.plant, ...(mood >= 0 ? {} : (({milk, alg, clear, scrub, drop}) => ({milk, alg, clear, scrub, drop, front: aqua && scrub ? 1 : 0}))(life()))}); } catch {}
@@ -313,6 +331,7 @@ function panel() {
   el.innerHTML = `<h2>${cfg.shrimps ? 'Suivi de la cuve' : 'Le cyclage'}</h2>
   <div class="feu px"><i style="--p:${feu[0]}%${feu[3] ? ';--f:#c9382b' : ''}"></i><div><b class="n">${feu[1]}</b><p>${feu[2]}</p></div></div>
   ${cfg.shrimps ? '' : `<ul class="cond px">${c.map(x => `<li><span class="tick ${x.ok ? 'on' : ''}">${x.ok ? '✓' : ''}</span><span>${x.n}</span><em>${x.d}</em></li>`).join('')}</ul>${ok === 4 ? '<div class="foot"><button class="gel green" data-do="crevettes">Accueillir mes crevettes</button></div>' : ''}`}
+  ${sonde?.seen ? (l => `<h3>L'eau en direct</h3><div class="feu px"><i style="--p:${l ? Math.min(100, Math.max(6, (l.v - 15) / 15 * 100)) : 0}%${l && l.v > 27 || l && l.v < 21 ? ';--f:#c9382b' : ''}"></i><div><b class="n">${l ? deg(l.v) + ' °C' : 'Silence'}</b><p>${l ? `${verdict('temp', l.v)}, mesuré ${mins(l.t)}.` : `Dernière nouvelle ${mins(Date.parse(sonde.seen))}.`}</p></div></div>` )(live()) : ''}
   <h3>Ce que montre ta cuve</h3>${(m => m.length ? `<ul class="cond px">${m.map(([h, p, k]) => `<li><span>${h}<small class="muted">${p}</small></span>${k === 'frotter' ? '<button class="gel green" id="b-rub">Frotter</button>' : k ? `<button class="gel" data-do="${k}">${k === 'eau' ? 'Changer' : 'Complété'}</button>` : ''}</li>`).join('')}</ul>` : '<p>Rien de spécial pour le moment.</p>')(moods())}<p class="muted" style="margin-top:10px">La cuve suit tes notes. En vrai, les nitrites sont invisibles : seul un test les voit.</p><div class="foot"><button class="gel pale" id="b-moods">Voir toutes ses humeurs</button></div>
   <h3>Entretien</h3><ul class="cond px">${CARE.map(c => { const r = care(c.k), late = r.left <= 0; return `<li><span>${c.n}<small class="${late ? 'v-mid' : 'muted'}">${late ? 'À faire' : `Dans ${r.left} jour${r.left > 1 ? 's' : ''}`}${r.last ? `, dernier ${ago(r.last.t)}${par(r.last)}` : ''}</small></span><button class="gel ${late ? 'green' : 'pale'}" data-do="${c.k}">${c.b}</button></li>`; }).join('')}</ul>
   <h3>Dernières mesures</h3>
@@ -332,14 +351,15 @@ const par = e => e?.by ? ', par ' + esc(e.by) : '';
 const entry = e => `<li><div><time>${nice(e.t)}${par(e)}</time>${esc(label(e))}</div>${e.lock ? '' : `<button class="x" data-del="${esc(e.id)}">${armed === e.id ? 'Confirmer' : 'Effacer'}</button>`}</li>`;
 /* la courbe, dessinée point par point sur un petit écran */
 function chart() {
-  const s = $('#lcd'); if (!s) return; const p = P[param], d = series(param).reverse().slice(-40), C = 46, R = 17;
-  const hi = Math.max(p.good[1] * 1.5, .1, ...d.map(x => x.v * 1.1)), lo = p.min != null || param === 'gh' ? Math.min(p.good[0] * .85, ...d.map(x => x.v * .95)) : 0;
+  const s = $('#lcd'); if (!s) return; const p = P[param], on24 = param === 'temp' && hist.length > 1, d = on24 ? hist : series(param).reverse().slice(-40), C = 46, R = 17;
+  const mid = on24 ? (Math.max(...d.map(x => x.v)) + Math.min(...d.map(x => x.v))) / 2 : 0, half = on24 ? Math.max(1.5, (Math.max(...d.map(x => x.v)) - Math.min(...d.map(x => x.v))) * .6) : 0;
+  const hi = on24 ? mid + half : Math.max(p.good[1] * 1.5, .1, ...d.map(x => x.v * 1.1)), lo = on24 ? mid - half : p.min != null || param === 'gh' ? Math.min(p.good[0] * .85, ...d.map(x => x.v * .95)) : 0;
   const row = v => Math.round((R - 1) * (1 - Math.min(1, Math.max(0, (v - lo) / (hi - lo))))), t0 = d[0]?.t, t1 = d[d.length - 1]?.t, col = t => t1 === t0 ? C / 2 | 0 : 1 + Math.round((C - 3) * (t - t0) / (t1 - t0));
   const g = row(Math.min(p.good[1], hi)), b = row(p.good[0]), lit = new Set(), big = new Set();
-  d.forEach((e, i) => { const x = col(e.t), y = row(e.v); big.add(x + ',' + y); if (i) { const q = d[i - 1], x0 = col(q.t), y0 = row(q.v), n = Math.max(Math.abs(x - x0), Math.abs(y - y0), 1); for (let k = 0; k <= n; k++) lit.add(Math.round(x0 + (x - x0) * k / n) + ',' + Math.round(y0 + (y - y0) * k / n)); } });
+  d.forEach((e, i) => { const x = col(e.t), y = row(e.v); if (!on24 || i === d.length - 1) big.add(x + ',' + y); if (i) { const q = d[i - 1], x0 = col(q.t), y0 = row(q.v), n = Math.max(Math.abs(x - x0), Math.abs(y - y0), 1); for (let k = 0; k <= n; k++) lit.add(Math.round(x0 + (x - x0) * k / n) + ',' + Math.round(y0 + (y - y0) * k / n)); } });
   const P4 = {off: '', ok: '', on: '', pt: ''}; for (let y = 0; y < R; y++) for (let x = 0; x < C; x++) { const k = x + ',' + y, w = big.has(k) ? 'pt' : lit.has(k) ? 'on' : y >= g && y <= b ? 'ok' : 'off', q = w === 'pt' ? .56 : w === 'on' ? .42 : .3; P4[w] += `M${(x + .6 - q).toFixed(2)} ${y + .6}a${q} ${q} 0 1 0 ${q * 2} 0a${q} ${q} 0 1 0 ${-q * 2} 0`; }
   const l = d[d.length - 1];
-  s.innerHTML = `<p>${p.n}${l ? ` : ${fr(l.v)} ${p.u}` : ''}</p><svg id="chart" viewBox="0 0 ${C + .2} ${R + .2}" role="img" aria-label="Évolution de ${p.n}, ${d.length} mesures"><path d="${P4.off}" fill="#34528f"/><path d="${P4.ok}" fill="#6fb0dd"/><path d="${P4.on}" fill="#f0e6cd"/><path d="${P4.pt}" fill="#fff"/></svg><div>${d.length ? `<span>${nice(t0)}</span><span>${fr(+lo.toPrecision(2))} à ${fr(+hi.toPrecision(2))}</span><span>${d.length > 1 ? nice(t1) : ''}</span>` : '<span>Pas encore de mesure</span>'}</div><div style="color:#8fc3e6">Points clairs : la zone idéale</div>`;
+  s.innerHTML = `<p>${p.n}${l ? ` : ${fr(l.v)} ${p.u}` : ''}</p><svg id="chart" viewBox="0 0 ${C + .2} ${R + .2}" role="img" aria-label="Évolution de ${p.n}, ${d.length} mesures"><path d="${P4.off}" fill="#34528f"/><path d="${P4.ok}" fill="#6fb0dd"/><path d="${P4.on}" fill="#f0e6cd"/><path d="${P4.pt}" fill="#fff"/></svg><div>${d.length ? `<span>${on24 ? mins(t0) : nice(t0)}</span><span>${on24 ? `${deg(Math.min(...d.map(x => x.v)))} à ${deg(Math.max(...d.map(x => x.v)))} °C` : `${fr(+lo.toPrecision(2))} à ${fr(+hi.toPrecision(2))}`}</span><span>${on24 ? 'maintenant' : d.length > 1 ? nice(t1) : ''}</span>` : '<span>Pas encore de mesure</span>'}</div><div style="color:#8fc3e6">Points clairs : la zone idéale</div>`;
 }
 
 /* ---------- carnet ---------- */
@@ -399,12 +419,18 @@ const cloudZone = () => {
   const list = t.length > 1 ? `<ul class="cond px" style="margin-top:12px">${t.map(m => `<li><span>${esc(m.name)}<small class="muted">${m.me ? 'Toi' : m.boss ? 'Propriétaire de la cuve' : 'Coéquipier'}</small></span>${!C.mate && !m.me ? `<button type="button" class="gel pale" id="cl-rm-${esc(m.id)}">Retirer</button>` : ''}</li>`).join('')}</ul>` : '';
   const boss = t.find(m => m.boss)?.name || 'quelqu\'un';
   return `<div id="cl-push"></div>` + (C.mate ? H('Aquarium partagé', `Tu t'occupes de la cuve de ${esc(boss)}. Ses réglages restent à son nom.`) + list + B('cl-quit', 'Quitter cet aquarium', 'pale')
-    : H('À plusieurs', t.length > 1 ? 'Vous vous occupez de la même cuve.' : 'Invite la personne qui vit avec toi : vous verrez la même cuve et le même carnet.') + list + B('cl-inv', 'Inviter quelqu\'un') + H('Ma sauvegarde', 'Connecté avec ' + esc(C.mail)) + B('cl-out', 'Se déconnecter', 'pale'));
+    : `<div id="th-zone">${thZone()}</div>` + H('À plusieurs', t.length > 1 ? 'Vous vous occupez de la même cuve.' : 'Invite la personne qui vit avec toi : vous verrez la même cuve et le même carnet.') + list + B('cl-inv', 'Inviter quelqu\'un') + H('Ma sauvegarde', 'Connecté avec ' + esc(C.mail)) + B('cl-out', 'Se déconnecter', 'pale'));
 };
 async function pushZone() {
   const s = await EbiCloud.push.state(), z = $('#cl-push'); if (!z) return; const ios = /iPhone|iPad/.test(navigator.userAgent) && !navigator.standalone;
   z.innerHTML = `<h3 style="margin-top:24px">Notifications</h3><p class="muted" style="margin-top:8px">${s === 'oui' ? `Un rappel vers 18 h s'il y a quelque chose à faire${EbiCloud.team.length > 1 ? ', et un mot quand l\'autre note quelque chose' : ''}.` : s === 'bloqué' ? 'Elles sont bloquées. Autorise Ebi dans les réglages de ton téléphone, puis Notifications.' : s === 'non' ? (ios ? 'Ajoute d\'abord Ebi à ton écran d\'accueil, puis ouvre-la de là.' : 'Ce navigateur ne sait pas recevoir de notifications.') : 'Reçois un rappel quand la cuve a besoin de toi, avec une pastille sur l\'icône.'}</p>${s === 'à activer' ? '<div class="foot"><button type="button" class="gel green" id="cl-bell">Activer les notifications</button></div>' : s === 'oui' ? '<div class="foot"><button type="button" class="gel pale" id="cl-mute">Couper les notifications</button></div>' : ''}`;
 }
+/* le thermomètre : le relier, le suivre, le retirer */
+const MANUEL = 'https://kozmicartfactory.github.io/EBI/thermometre/';
+const thZone = () => { const l = live(), B = (id, txt, c = '') => `<button type="button" class="gel ${c}" id="${id}">${txt}</button>`; return `<h3 style="margin-top:24px">Thermomètre</h3><p class="muted" style="margin-top:8px">${l ? `Branché : ${deg(l.v)} °C, mesuré ${mins(l.t)}.` : sonde?.seen ? `Muet. Dernière nouvelle ${mins(Date.parse(sonde.seen))}.` : sonde ? "J'attends sa première mesure." : 'Relie le thermomètre que tu fabriques : tu verras la température en direct.'}</p><div class="foot">${sonde ? B('cl-th-new', 'Nouveau code', 'pale') + B('cl-th-rm', 'Retirer', 'pale') : B('cl-th-new', 'Créer son code')}</div><p style="margin-top:10px"><a href="${MANUEL}" target="_blank" rel="noopener">Voir le manuel de fabrication</a></p>`; };
+const thView = code => open(`<h2>Le code du thermomètre</h2><div class="px" style="margin:14px 3px;padding:18px 6px;text-align:center;font:400 34px/1 var(--px);letter-spacing:.03em" id="th-code">${code.match(/.{4}/g).join('-')}</div><ol class="steps" style="margin:0;padding-left:1.3em"><li>Copie ce code : il n'est affiché qu'une fois.</li><li>Dans Réglages, Wi-Fi, choisis <b>Ebi-Thermo</b>. Une page s'ouvre.</li><li>Choisis le Wi-Fi de la maison, écris son mot de passe et colle le code.</li><li>Reviens ici : la température arrive en une ou deux minutes.</li></ol><p id="th-wait" role="status" style="min-height:1.4em;margin-top:10px;font-weight:600">En attente de la première mesure…</p><div class="foot"><button type="button" class="gel green" id="cl-th-copy">Copier le code</button></div>`);
+let thFrom = 0;
+function thLive() { const w = $('#th-wait'), z = $('#th-zone'); if (w && sonde?.seen && Date.parse(sonde.seen) > thFrom) w.textContent = sonde.mute ? 'La carte est en ligne, mais ne trouve pas la sonde. Vérifie les trois fils.' : `Ça marche ! L'eau est à ${deg(sonde.c)} °C.`; if (z) z.innerHTML = thZone(); }
 const teamView = (mode, code = '') => {
   const me = EbiCloud.team.find(m => m.me)?.name || '';
   if (mode === 'inv') return open(`<h2>Inviter quelqu'un</h2><p>Je prépare un code pour une seule personne, valable 7 jours.</p><label class="f one" for="cl-n"><span>Ton prénom, pour signer tes notes</span><input id="cl-n" maxlength="20" autocomplete="given-name" value="${esc(me)}"></label><p id="cl-msg" role="status" style="min-height:1.4em;font-weight:600"></p><div class="foot"><button type="button" class="gel green" id="cl-mk">Créer le code</button></div>`);
@@ -422,6 +448,9 @@ async function teamDo(b) {
   if (b.id === 'cl-enter') { const c = $('#cl-c').value.replace(/[^a-z0-9]/gi, ''); if (c.length !== 8) return say('Le code fait 8 caractères.'); if (!name) return say('Écris ton prénom.'); if (diary().length && !sure()) return say('Les notes déjà prises sur ce téléphone seront remplacées par celles de la cuve partagée. Touche Confirmer.'); b.disabled = true; say('Un instant…'); const r = await EbiCloud.join(c, name); b.disabled = false; if (r.bad) return say(r.bad); say('Bienvenue dans l\'équipe !'); return setTimeout(forget, 700); }
   if (b.id.startsWith('cl-rm-')) { if (!sure()) return; const r = await EbiCloud.remove(b.id.slice(6)); toast(r.bad || 'Retiré de l\'équipe'); $('#cl-zone').innerHTML = cloudZone(); return pushZone(); }
   if (b.id === 'cl-quit') { if (!sure()) return; const me = EbiCloud.team.find(m => m.me), r = await EbiCloud.remove(me.id); if (r.bad) return toast(r.bad); await EbiCloud.logout(); return forget(); }
+  if (b.id === 'cl-th-new') { if (sonde?.seen && !sure()) return; b.disabled = true; thFrom = Date.now(); const r = await EbiCloud.probe.pair(); b.disabled = false; return r.bad ? toast(r.bad) : thView(r.data); }
+  if (b.id === 'cl-th-rm') { if (!sure()) return; const r = await EbiCloud.probe.forget(); return toast(r.bad || 'Thermomètre retiré'); }
+  if (b.id === 'cl-th-copy') { try { await navigator.clipboard.writeText($('#th-code').textContent); toast('Code copié'); } catch { toast('Garde le doigt appuyé sur le code pour le copier'); } return; }
   if (b.id === 'cl-bell') { b.disabled = true; const r = await EbiCloud.push.on(); toast(r.bad || 'Notifications activées'); return pushZone(); }
   if (b.id === 'cl-mute') { await EbiCloud.push.off(); toast('Notifications coupées'); return pushZone(); }
 }
@@ -431,7 +460,7 @@ const cloudView = (mode = 'in', mail = '', msg = '') => {
   open(`<h2>${T[0]}</h2><p>${mode === 'in' ? 'Connecte-toi pour retrouver ton carnet et tes photos.' : mode === 'up' ? 'Choisis un mot de passe rien que pour Ebi, de 8 caractères ou plus. Ton iPhone peut en proposer un et le retenir.' : mode === 'lost' ? 'Je t\'envoie un lien pour en choisir un autre.' : 'Choisis-en un nouveau, de 8 caractères ou plus.'}</p>${mode === 'neuf' ? '' : `<label class="f one" for="cl-m"><span>Ton e-mail</span><input id="cl-m" type="email" name="email" autocomplete="username" inputmode="email" autocapitalize="off" value="${esc(mail)}"></label>`}${mode === 'lost' ? '' : `<label class="f one" for="cl-p"><span>Mot de passe</span><input id="cl-p" type="password" name="password" autocomplete="${mode === 'in' ? 'current-password' : 'new-password'}"></label>`}<p id="cl-msg" role="status" style="min-height:1.4em;font-weight:600">${esc(msg)}</p><div class="foot"><button type="button" class="gel green" id="cl-go" data-m="${mode}">${T[1]}</button></div>${mode === 'in' ? '<div class="foot"><button type="button" class="gel pale" id="cl-up">Créer un compte</button><button type="button" class="gel pale" id="cl-lost">Oublié ?</button></div>' : mode === 'neuf' ? '' : '<div class="foot"><button type="button" class="gel pale" id="cl-in">J\'ai déjà un compte</button></div>'}`);
 };
 async function cloudDo(b) {
-  if (/^cl-(inv|join|mk|send|enter|rm-.*|quit|bell|mute)$/.test(b.id)) return teamDo(b);
+  if (/^cl-(inv|join|mk|send|enter|rm-.*|quit|bell|mute|th-.*)$/.test(b.id)) return teamDo(b);
   const mail = $('#cl-m')?.value.trim() || '', pass = $('#cl-p')?.value || '', say = t => { const e = $('#cl-msg'); if (e) e.textContent = t; };
   if (b.id === 'cl-open' || b.id === 'cl-in') return cloudView('in', mail);
   if (b.id === 'cl-up' || b.id === 'cl-lost') return cloudView(b.id.slice(3), mail);

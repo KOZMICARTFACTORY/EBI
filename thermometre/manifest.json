@@ -1,0 +1,1 @@
+{"name": "Thermomètre Ebi", "version": "1.0.0", "new_install_prompt_erase": false, "builds": [{"chipFamily": "ESP32", "parts": [{"path": "ebi-thermo.bin", "offset": 0}]}]}
