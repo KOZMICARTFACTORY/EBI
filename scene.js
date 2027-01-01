@@ -5,7 +5,7 @@ window.Scene3D = (() => {
   let R, scene, cam, canvas, W = 1, H = 1, insT = 0, insB = 0;
   let yaw = -.42, pitch = .2, zoom = 1, vy = 0, yawTo = null, idle = 0;
   let onPick = () => {}, onFrame = () => {};
-  const V = () => new T.Vector3(), picks = [], anchors = {}, S = {day: 1, status: 'unknown', light: true, shrimps: 0, plant: 'inconnue', drop: 0, colors: [], babies: 0, decor: [], look: 'peint', sky: 'heure', place: 'salon', cats: true, wx: '', milk: 0, alg: 0, clear: 0, scrub: 0};
+  const V = () => new T.Vector3(), picks = [], anchors = {}, S = {day: 1, status: 'unknown', light: true, shrimps: 0, plant: 'inconnue', drop: 0, colors: [], babies: 0, decor: [], look: 'peint', sky: 'heure', place: 'salon', cats: true, wx: '', milk: 0, alg: 0, clear: 0, scrub: 0, esc: false};
   let SAL = null, wide = 0, wideTo = 0; const MID = .09; let cl = 0, clTo = 0, fol = 0;
   const L = {}, clamp = (v, a, b) => Math.min(b, Math.max(a, v));
   const rnd = (s => () => (s = (s * 16807) % 2147483647) / 2147483647)(4242);
@@ -196,7 +196,7 @@ window.Scene3D = (() => {
     L.bub = []; const bt = tex(32, (c, n) => { c.strokeStyle = 'rgba(255,255,255,.95)'; c.lineWidth = 2.5; c.beginPath(); c.arc(16, 16, 12, 0, 7); c.fillStyle = 'rgba(190,240,255,.35)'; c.fill(); c.stroke(); c.fillStyle = '#fff'; c.beginPath(); c.arc(11, 11, 3.2, 0, 7); c.fill(); });
     L.bubM = new T.SpriteMaterial({map: bt, depthWrite: false});
     for (let i = 0; i < 26; i++) { const s = new T.Sprite(L.bubM); s.userData = {x: i < 16 ? 7 + rnd() * 2.5 - 1.5 : -8 + rnd() * 16, z: i < 16 ? -7 + rnd() * 4 : -6 + rnd() * 13, y: rnd() * 20, v: 3 + rnd() * 4, r: .16 + rnd() * .34}; s.scale.setScalar(s.userData.r * 1.6); s.renderOrder = 4; g.add(s); L.bub.push(s); }
-    L.shrimps = new T.Group(); g.add(L.shrimps);
+    L.shrimps = new T.Group(); g.add(L.shrimps); L.esc = snail(); g.add(L.esc); anchors.escargot = [0, 0, 9.6];
   }
 
   const leafGeo = (w, h, bend) => {
@@ -225,6 +225,27 @@ window.Scene3D = (() => {
     }
     const g = new T.Group(), o = new T.InstancedMesh(L.cube || (L.cube = new T.BoxGeometry(1, 1, 1)), L.cubeM || (L.cubeM = mat(0xffffff, null, {emissive: 0x2c2c2c})), list.length), m = new T.Matrix4(); list.forEach(([x, y, z, d, q], i) => { m.makeScale(1, 1, d).setPosition(x, y, z); o.setMatrixAt(i, m); o.setColorAt(i, q); });
     o.scale.setScalar(big ? .235 : .17); o.position.y = big ? 1.1 : 1.15; g.add(o); return g;
+  }
+  /* l'escargot, le pied collé sur la vitre avant : il avance vers +x, la coquille côté eau */
+  function snail() {
+    const o = new T.Group(), b = new T.Group(), sp = new T.SphereGeometry(1, 16, 12), foot = mat(0xe9e0c4, null, {emissive: 0x2a281e}), sh = mat(0xdd9a4c, null, {emissive: 0x3a2208}), dark = mat(0xa9662c, null, {emissive: 0x241204}), eye = new T.MeshBasicMaterial({color: 0x14203f});
+    const E = (m, x, y, z, a, c, d) => { const q = mesh(sp, m, x, y, z); q.scale.set(a, c, d); b.add(q); return q; };
+    L.escF = E(foot, .1, 0, 0, 1.05, .36, .2); E(foot, .95, 0, -.08, .36, .34, .24);
+    E(sh, -.25, .2, -.75, .95, .74, .7); E(sh, -.98, .5, -.8, .5, .46, .44); E(dark, -1.36, .68, -.82, .25, .23, .23);
+    for (const [x, y, r, t] of [[-.72, .4, .56, .05], [-1.14, .58, .36, .045]]) { const q = mesh(new T.TorusGeometry(r, t, 5, 20), dark, x, y, -.78); q.rotation.set(0, Math.PI / 2, 0); q.rotation.order = 'ZYX'; q.rotation.z = -.44; b.add(q); }
+    L.escT = [-1, 1].map(k => { const q = mesh(new T.CylinderGeometry(.03, .065, .75, 6), foot, 1.45, k * .3, -.1); q.rotation.z = -Math.PI / 2 + k * .42; b.add(q); E(eye, 1.12, k * .17, .13, .07, .07, .06); return q; });
+    o.add(b, mesh(new T.SphereGeometry(1.9, 8, 6), new T.MeshBasicMaterial({visible: false}), 0, 0, -.3, 'escargot')); L.escB = b; o.scale.setScalar(.85); o.position.set(-5.5, 15, 9.62); o.rotation.z = .6; o.userData = {tx: 4, ty: 19, wait: 2}; return o;
+  }
+  function crawl(dt) {
+    const o = L.esc, u = o.userData, p = o.position, top = 23.4 - S.drop; if (p.y > top) p.y = top;
+    const dx = u.tx - p.x, dy = Math.min(u.ty, top) - p.y, d = Math.hypot(dx, dy);
+    if (!calm) {
+      if (u.wait > 0) u.wait -= dt;
+      else if (d < .25) { u.wait = 3 + Math.random() * 9; u.tx = -8 + Math.random() * 16; u.ty = 7.5 + Math.random() * 15.5; }
+      else { const a = Math.atan2(dy, dx) - o.rotation.z, t = Math.atan2(Math.sin(a), Math.cos(a)), v = .38 * (1 + .35 * Math.sin(tm * 2.2)); o.rotation.z += Math.max(-.5, Math.min(.5, t)) * Math.min(1, dt * 1.2); if (Math.abs(t) < 1.2) { p.x = clamp(p.x + Math.cos(o.rotation.z) * v * dt, -8.6, 8.6); p.y = clamp(p.y + Math.sin(o.rotation.z) * v * dt, 7, top); } }
+      const go = u.wait > 0 ? .25 : 1; L.escF.scale.x = 1.05 + Math.sin(tm * 2.2) * .07 * go; L.escB.children[2].position.x = -.25 + Math.sin(tm * 2.2 + .8) * .05 * go; L.escT.forEach((q, i) => { q.rotation.z = -Math.PI / 2 + (i ? .42 : -.42) + Math.sin(tm * .9 + i * 2) * .16; });
+    }
+    anchors.escargot[0] = p.x; anchors.escargot[1] = p.y + 1;
   }
   /* logo en volume pour l'ouverture : des tubes ronds, une crevette en guise de e */
   function logo3d() {
@@ -330,7 +351,7 @@ window.Scene3D = (() => {
     walk(root); if (!P.length) return; const o = pts(P, N, C, D, paintM); root.add(o); L.paints.push(o);
   }
   function paintWorld() {
-    L.paints = L.paints || []; let P, N, C, D; paint(L.tank, [L.plant, L.shrimps], 1, 0, .46);
+    L.paints = L.paints || []; let P, N, C, D; paint(L.tank, [L.plant, L.shrimps, L.esc], 1, 0, .46);
     // tapis : quelques pastilles par touffe, dans le même ordre que la pousse
     P = []; N = []; C = []; D = []; const M = new T.Matrix4(), v = V(), col = new T.Color(); for (let i = 0; i < 640; i++) { L.tuft.getMatrixAt(i, M); L.tuft.getColorAt(i, col); for (let j = 0; j < 9; j++) { const a = rnd() * 6.2832, y = rnd(), h = Math.sqrt(1 - y * y); v.set(Math.cos(a) * h, y, Math.sin(a) * h); N.push(v.x, v.y, v.z); v.multiplyScalar(.7).applyMatrix4(M); P.push(v.x, v.y, v.z); C.push(col.r + .05, col.g + .1, col.b); D.push(.36, rnd()); } } L.tuftP = pts(P, N, C, D, paintM); L.tuft.parent.add(L.tuftP); L.paints.push(L.tuftP);
     // poussières de lumière qui flottent autour de la cuve
@@ -381,7 +402,7 @@ window.Scene3D = (() => {
     const td = sa ? clamp(wide - 2, 0, 1) : 0; if (td > 0) { const e = td * td * (3 - 2 * td), a = clamp(yaw + .24, -.6, .5) + .37, D = 330 / Math.max(1, zoom); P.lerp(V().set(-168, 44 + (pitch - .2) * 70, 14 + (zoom - 1) * 60), e); G.lerp(V().set(-168 - Math.sin(a) * D, -40, 14 + Math.cos(a) * D), e); }
     cl += (clTo - cl) * Math.min(1, dt * 3); if (clTo < .5 && cl < .002) cl = 0;
     if (cl) { // vue aquarium : on suit une crevette, ou on longe le sol s'il n'y en a pas encore
-      const e = cl * cl * (3 - 2 * cl), ch = L.shrimps.children, s = ch[fol % Math.max(1, ch.length)], SC = S.front, w = SC ? 23.5 : (s ? 10 : 17) / zoom, a = SC ? 0 : clamp(yaw, -.75, .75), D = Math.max(w * H / W, SC ? 30 * H / hh : 20 / zoom) / 2 / Math.tan(19 * Math.PI / 180), A = L.aim || (L.aim = V().set(0, 7, 2)), b = SC ? V().set(0, 14, 10) : V().set(s ? clamp(s.position.x, -6.5, 6.5) : Math.sin(tm * .16) * 3.5, s ? s.position.y + 2.6 : 8, s ? s.position.z : 2);
+      const e = cl * cl * (3 - 2 * cl), ch = L.shrimps.children, s = ch[fol % Math.max(1, ch.length)] || (S.esc ? L.esc : null), SC = S.front, w = SC ? 23.5 : (s ? 10 : 17) / zoom, a = SC ? 0 : clamp(yaw, -.75, .75), D = Math.max(w * H / W, SC ? 30 * H / hh : 20 / zoom) / 2 / Math.tan(19 * Math.PI / 180), A = L.aim || (L.aim = V().set(0, 7, 2)), b = SC ? V().set(0, 14, 10) : V().set(s ? clamp(s.position.x, -6.5, 6.5) : Math.sin(tm * .16) * 3.5, s === L.esc ? s.position.y : s ? s.position.y + 2.6 : 8, s ? s.position.z : 2);
       A.lerp(b, Math.min(1, dt * 1.7)); P.lerp(V().set(A.x + Math.sin(a) * D, A.y + (SC ? .04 : Math.max(.03, pitch * .8)) * D, Math.max(A.z + Math.cos(a) * D, 14)), e); G.lerp(A, e);
     }
     const full = 2 * Math.atan(Math.max(Math.tan(.5) * H / hh, Math.tan(.56) * H / W)) * 180 / Math.PI; cam.fov = F0 + (Math.min(104, full) * (1 - sd * .1) - F0) * rm * rm * (3 - 2 * rm); cam.updateProjectionMatrix(); cam.lookAt(G); cam.setViewOffset(W, H, 0, -(insT - insB) / 2, W, H);
@@ -399,6 +420,7 @@ window.Scene3D = (() => {
       L.rays.children.forEach((r, i) => { r.material.opacity = (.26 + Math.sin(tm * .9 + i * 2) * .1) * (1 - S.milk * .8) * (1 + S.clear * .7); });
     }
     for (const s of L.bub) { const u = s.userData; if (!calm) u.y += u.v * dt; if (u.y > 25.3 - S.drop) u.y = u.x > 5 ? 17 + rnd() * 5 : soilY(u.x, u.z); s.position.set(u.x + Math.sin(tm * 2 + u.r * 9) * .3, u.y, u.z); }
+    L.esc.visible = S.esc; if (S.esc) crawl(dt);
     for (const s of L.shrimps.children) {
       const u = s.userData, dx = u.tx - s.position.x, dz = u.tz - s.position.z, d = Math.hypot(dx, dz);
       if (calm) continue;
@@ -419,7 +441,7 @@ window.Scene3D = (() => {
     onFrame(project);
   }
   function project(part) {
-    const a = anchors[part]; if (!a) return null;
+    const a = anchors[part]; if (!a || part === 'escargot' && !S.esc) return null;
     if (!['pompe', 'mousse', 'lampe'].includes(part) && (a[2] < -9.5) !== (Math.cos(yaw) < 0)) return null;
     const v = V().set(...a).project(cam); return {x: (v.x + 1) / 2 * W, y: (1 - v.y) / 2 * H};
   }
@@ -446,7 +468,7 @@ window.Scene3D = (() => {
   function tap(e) {
     const r = canvas.getBoundingClientRect(), rc = new T.Raycaster();
     rc.setFromCamera({x: (e.clientX - r.left) / r.width * 2 - 1, y: 1 - (e.clientY - r.top) / r.height * 2}, cam);
-    const h = rc.intersectObjects([...picks, ...L.shrimps.children], true).filter(q => { for (let o = q.object; o; o = o.parent) if (!o.visible) return false; return true; })[0]; if (cl > .5) { const i = h ? L.shrimps.children.findIndex(s => { let q = false; s.traverse(o => { if (o === h.object) q = true; }); return q; }) : -1; if (i >= 0) fol = i; return; } if (h) onPick(h.object.userData.part || 'crevette');
+    const h = rc.intersectObjects([...picks, ...L.shrimps.children], true).filter(q => { for (let o = q.object; o; o = o.parent) if (!o.visible) return false; return true; })[0]; if (cl > .5) { if (h?.object.userData.part === 'escargot') return onPick('escargot'); const i = h ? L.shrimps.children.findIndex(s => { let q = false; s.traverse(o => { if (o === h.object) q = true; }); return q; }) : -1; if (i >= 0) fol = i; return; } if (h) onPick(h.object.userData.part || 'crevette');
   }
   return {
     parts: anchors,

@@ -28,7 +28,7 @@ const verdict = (k, v) => {
 };
 
 /* ---------- données ---------- une fiche par mesure, dans la base de la page, avec copie sur l'appareil */
-const DEF = {start: '2026-12-30', liters: 8.5, on: 14, hours: 6, shrimps: 0, plant: 'inconnue', heat: 24, sound: true, look: 'peint', sky: 'heure', quests: {}, place: 'salon', cats: true, names: ['Moon', 'Naya', 'Marley'], pets: 0};
+const DEF = {start: '2026-12-30', liters: 8.5, on: 14, hours: 6, shrimps: 0, plant: 'inconnue', heat: 24, sound: true, look: 'peint', sky: 'heure', quests: {}, place: 'salon', cats: true, names: ['Moon', 'Naya', 'Marley'], snail: 'Jackson', pets: 0};
 const K = window.Kit, SFX = K.sound;
 const LS = {get: (k, d) => { try { return JSON.parse(localStorage.getItem('mue.' + k)) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem('mue.' + k, JSON.stringify(v)); } catch {} }};
 let seen = false; // la configuration enregistrée a été lue au moins une fois
@@ -273,7 +273,8 @@ function draw() {
   $('#chips').innerHTML = hud('soleil', `Jour ${day()}`, `Jour ${day()}`) + hud('crevette', `${cfg.shrimps}`, `${cfg.shrimps} crevettes`) + hud('goutte', `NO2 ${n ? fr(n.v) : '?'}`, `Nitrites : ${n ? fr(n.v) : 'à tester'}`) + (sonde?.seen ? hud('thermo', live() ? deg(live().v) + '°' : '?', live() ? `Eau à ${deg(live().v)} degrés` : 'Thermomètre muet') : '') + hud('lampe', light ? `→ ${end}h` : `${cfg.on}h`, light ? `Lampe allumée jusqu'à ${end} h` : `Lampe à ${cfg.on} h`);
   const td = todos().length; $('#bell-n').hidden = !td; $('#bell-n').textContent = td; $('#b-bell').setAttribute('aria-label', `Notifications : ${td}`);
   K.set({sound: cfg.sound, ambient: cfg.sound && tab === 'cuve'});
-  try { Scene3D.set({day: day(), status: a.s, light, shrimps: demo ? 8 : Math.min(cfg.shrimps, 24), babies: Math.min(babies(), 16), colors: team().map(e => tint(e.color)), decor: QUESTS.filter(q => cfg.quests?.[q.id]).map(q => q.id), look: cfg.look, place: cfg.place, cats: cfg.cats, sky: cfg.sky, wx: wxNow()?.c || '', plant: cfg.plant, ...(mood >= 0 ? {} : (({milk, alg, clear, scrub, drop}) => ({milk, alg, clear, scrub, drop, front: aqua && scrub ? 1 : 0}))(life()))}); } catch {}
+  { const p = $('#pins [data-part=escargot] span'); if (p) p.textContent = cfg.snail || 'Escargot'; }
+  try { Scene3D.set({day: day(), status: a.s, light, shrimps: demo ? 8 : Math.min(cfg.shrimps, 24), babies: Math.min(babies(), 16), colors: team().map(e => tint(e.color)), decor: QUESTS.filter(q => cfg.quests?.[q.id]).map(q => q.id), look: cfg.look, place: cfg.place, cats: cfg.cats, esc: !!cfg.snail, sky: cfg.sky, wx: wxNow()?.c || '', plant: cfg.plant, ...(mood >= 0 ? {} : (({milk, alg, clear, scrub, drop}) => ({milk, alg, clear, scrub, drop, front: aqua && scrub ? 1 : 0}))(life()))}); } catch {}
   try { $('#b-view').setAttribute('aria-pressed', Scene3D.isWide()); } catch {}
   panel(); insets();
 }
@@ -311,7 +312,7 @@ function wiped(f) {
 function aquaView(v) {
   aqua = v; demo = false; mood = -1; rub = 0; const lf = life(); $('#app').classList.toggle('aqua', v); $('#aqua').hidden = !v; const n = cfg.shrimps;
   try { Scene3D.close(v); } catch {} SFX.pick(); if (explore) { explore = false; $('#b-explore').setAttribute('aria-pressed', false); }
-  if (v) { $('#aq-t').textContent = n ? 'Touche une crevette pour la suivre' : 'Pas encore de crevettes'; $('#aq-n').textContent = n ? 'Suivante' : 'Aperçu'; $('#aq-n').hidden = n === 1; Scene3D.set({front: lf.scrub}); if (lf.scrub) { $('#aq-t').textContent = 'Frotte la vitre avec ton doigt'; $('#aq-n').hidden = true; } insets(); $('#aq-x').focus({preventScroll: true}); } else { draw(); $('#b-aqua').focus({preventScroll: true}); }
+  if (v) { $('#aq-t').textContent = n ? 'Touche une crevette pour la suivre' : cfg.snail ? `${cfg.snail} se promène sur la vitre` : 'Pas encore de crevettes'; $('#aq-n').textContent = n ? 'Suivante' : 'Aperçu'; $('#aq-n').hidden = n === 1; Scene3D.set({front: lf.scrub}); if (lf.scrub) { $('#aq-t').textContent = 'Frotte la vitre avec ton doigt'; $('#aq-n').hidden = true; } insets(); $('#aq-x').focus({preventScroll: true}); } else { draw(); $('#b-aqua').focus({preventScroll: true}); }
 }
 const ico = i => K.icon(i);
 const bug = c => K.sprite(c);
@@ -522,7 +523,7 @@ const DO = {
     <label class="f" for="n-crev"><span>Combien ?</span><input id="n-crev" type="number" inputmode="numeric" min="0" max="60" value="${cfg.shrimps || 8}"></label><div class="foot"><button type="button" class="gel pale" id="ok-crev">Déjà dedans</button><button type="button" class="gel green" data-do="jour">Pas à pas</button></div>`);
   },
   set() {
-    const mate = !!window.EbiCloud?.mate; if (mate) setTimeout(() => form.querySelectorAll('.place,[for=s-start],[for=s-on],[for=s-hours],[for=s-heat],[for=s-l],[for=s-plant],[for=s-c0],[for=s-c1],[for=s-c2]').forEach(x => { x.style.display = 'none'; }), 0);
+    const mate = !!window.EbiCloud?.mate; if (mate) setTimeout(() => form.querySelectorAll('.place,[for=s-start],[for=s-on],[for=s-hours],[for=s-heat],[for=s-l],[for=s-plant],[for=s-esc],[for=s-c0],[for=s-c1],[for=s-c2]').forEach(x => { x.style.display = 'none'; }), 0);
     const hours = Array.from({length: 24}, (_, i) => `<option value="${i}" ${i === cfg.on ? 'selected' : ''}>${i} h</option>`).join('');
     open(`<h2>Réglages</h2>${mate ? '' : '<p style="margin-top:8px">Décor</p>'}<div class="place">${[['salon', 'Mon salon'], ['ilot', "L'îlot"]].map(([k, n]) => `<button type="button" class="gel ${cfg.place === k ? '' : 'pale'}" data-place="${k}" aria-pressed="${cfg.place === k}">${n}</button>`).join('')}</div><label class="f" for="s-start"><span>Mise en eau</span><input type="date" id="s-start" value="${esc(cfg.start)}" max="${iso(Date.now())}"></label>
     <label class="f" for="s-on"><span>La lampe s'allume à</span><select id="s-on">${hours}</select></label>
@@ -531,6 +532,7 @@ const DO = {
     <label class="f" for="s-l"><span>Eau réelle (L)</span><input type="number" id="s-l" min="3" max="12" step=".5" value="${+cfg.liters}"></label>
     <label class="f" for="s-plant"><span>Plante de fond</span><select id="s-plant">${[['inconnue', 'Je ne sais pas'], ['anubias', 'Anubias'], ['echinodorus', 'Echinodorus']].map(([v, n]) => `<option value="${v}" ${v === cfg.plant ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
     <label class="f" for="s-crev"><span>Crevettes dans la cuve</span><input type="number" id="s-crev" min="0" max="60" value="${+cfg.shrimps}"></label>
+    <label class="f" for="s-esc"><span>Escargot<small class="muted" style="display:block">Vide s'il n'y en a pas</small></span><input id="s-esc" maxlength="16" autocomplete="off" value="${esc(cfg.snail || '')}"></label>
     ${cfg.names.map(n => OLD[n] || n).map((n, i) => `<label class="f" for="s-c${i}"><span>${['Chat blanc et noir', 'Chat tigré', 'Chat roux'][i]}</span><input id="s-c${i}" maxlength="16" autocomplete="off" value="${esc(n)}"></label>`).join('')}
     ${[['s-cats', 'Chats dans le décor', cfg.cats, [['1', 'Oui'], ['', 'Non']]], ['s-sound', 'Sons', cfg.sound, [['1', 'Activés'], ['', 'Coupés']]], ['s-sky', 'Ciel', cfg.sky, [['heure', "À l'heure réelle"], ['jour', 'Toujours le jour']]], ['s-look', 'Image', cfg.look, LOOKS]].map(([id, n, v, o]) => `<label class="f" for="${id}"><span>${n}</span><select id="${id}">${o.map(([k, t]) => `<option value="${k}" ${k === (v === true ? '1' : v || '') ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`).join('')}
     <div class="foot"><button type="button" class="gel green" id="ok-set">Enregistrer</button></div><div id="cl-zone">${window.EbiCloud ? cloudZone() : ''}</div>`); if (window.EbiCloud?.on) pushZone();
@@ -596,7 +598,7 @@ form.addEventListener('click', e => {
   if (b.id === 'ok-perte') { const id = $('#p-who')?.value, c = team().find(x => x.id === id); save({id: uid(), kind: 'perte', t: Date.now(), nom: c?.name || ''}); if (c) drop(c.id); setCfg({shrimps: Math.max(0, cfg.shrimps - 1)}); dlg.close(); toast("C'est noté. Pense à tester l'eau."); }
   if (b.id === 'ok-fiche') { const n = $('#c-name').value.trim(); if (!n) return $('#c-name').focus(); const old = team().find(x => x.id === draft.id); save({...old, id: old?.id || uid(), kind: 'crev', t: old?.t || Date.now(), name: n, color: draft.color}); if (team().length > cfg.shrimps) setCfg({shrimps: team().length}); done(`${n} est dans le carnet`); }
   if (b.id === 'rm-fiche') { drop(draft.id); dlg.close(); toast('Fiche effacée'); }
-  if (b.id === 'ok-set') { setCfg({start: $('#s-start').value || cfg.start, on: +$('#s-on').value, hours: num('#s-hours', 1, 12, 6), heat: num('#s-heat', 18, 28, 24), cats: !!$('#s-cats').value, names: cfg.names.map((n, i) => $('#s-c' + i).value.trim() || n), sound: !!$('#s-sound').value, look: $('#s-look').value, sky: $('#s-sky').value, liters: num('#s-l', 3, 12, 8.5), plant: $('#s-plant').value, shrimps: Math.round(num('#s-crev', 0, 60, cfg.shrimps))}); done('Réglages enregistrés'); }
+  if (b.id === 'ok-set') { setCfg({start: $('#s-start').value || cfg.start, on: +$('#s-on').value, hours: num('#s-hours', 1, 12, 6), heat: num('#s-heat', 18, 28, 24), cats: !!$('#s-cats').value, names: cfg.names.map((n, i) => $('#s-c' + i).value.trim() || n), sound: !!$('#s-sound').value, look: $('#s-look').value, sky: $('#s-sky').value, liters: num('#s-l', 3, 12, 8.5), plant: $('#s-plant').value, snail: $('#s-esc').value.trim(), shrimps: Math.round(num('#s-crev', 0, 60, cfg.shrimps))}); done('Réglages enregistrés'); }
 });
 dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
 
@@ -937,6 +939,7 @@ const INFO = {
   thermo: ['Thermomètre', 'Thermo', "Un coup d'œil par jour suffit. Au-dessus de 26 °C, éteins la lampe et ouvre la cuve pour rafraîchir doucement."],
   lampe: ['Lampe', 'Lampe', () => `${cfg.hours} h par jour, de ${cfg.on} h à ${(cfg.on + cfg.hours) % 24} h. Si des algues apparaissent, baisse d'une heure. La cuve 3D suit cet horaire, et s'éclaire aussi avec le jour. Règle-le comme ton programmateur.`],
   mascotte: ['Ebi', '', () => cfg.shrimps ? "Ses copines sont installées. Elle reste là pour te donner la consigne du jour." : "Elle attend dans sa bulle que l'eau soit sûre. Quand les 4 conditions du Suivi sont remplies, tu peux accueillir les tiennes."],
+  get escargot() { return [esc(cfg.snail || 'Escargot'), 'Escargot', () => `${cfg.snail || 'Cet escargot'} est arrivé en cachette avec les plantes. Il broute les algues et les restes, sans embêter les crevettes. Pas besoin de le nourrir. Évite tout produit au cuivre : il le tuerait, et les crevettes aussi.`]; },
   crevette: ['Neocaridina', '', "Elles grandissent en muant. Une carapace vide et transparente n'est pas une crevette morte : laisse-la, elles la mangent pour récupérer le calcium. Attention au cuivre, présent dans certains traitements et engrais : il les tue."]
 };
 const petAt = {}, taps = {};
@@ -952,7 +955,7 @@ function info(k) {
   if (k === 'lampadaire' && rapid(k, 5000) >= 6) { taps[k] = []; try { Scene3D.egg('disco'); } catch {} SFX.disco(); toast('Disco !', 2600); return found('disco'); }
   if (k === 'lampadaire') { try { const on = Scene3D.lamp(); SFX.pick(); toast(on ? 'Lampadaire allumé' : 'Lampadaire éteint', 1400); } catch {} return; }
   if (/^chat\d/.test(k)) { const n = +k[4]; try { if (!Scene3D.pet(n)) return; } catch { return; } if (rapid(k, 4000) >= 4) { taps[k] = []; try { Scene3D.zoomies(n); } catch {} SFX.miaou(); toast(`${catN(n)} part en folie !`, 2600); return found('folie'); } SFX.purr(); toast(`${catN(n)} ronronne`, 1600); if (Date.now() - (petAt[n] || 0) > 6000) { petAt[n] = Date.now(); setCfg({pets: (cfg.pets || 0) + 1, petted: {...cfg.petted, [n]: 1}}); } return; }
-  if (k !== 'fenetre') try { if (Scene3D.level() > 0 && cfg.place === 'salon' && tab === 'cuve' && k !== 'mascotte') { Scene3D.view(0); SFX.pick(); $('#b-view').setAttribute('aria-pressed', false); return; } } catch {}
+  if (k !== 'fenetre') try { if (Scene3D.level() > 0 && cfg.place === 'salon' && tab === 'cuve' && k !== 'mascotte' && !(aqua && k === 'escargot')) { Scene3D.view(0); SFX.pick(); $('#b-view').setAttribute('aria-pressed', false); return; } } catch {}
   if (k === 'fenetre') { const w = wxNow(); SFX.pick(); return toast(w ? `Dehors : ${WX[w.c] || w.c}, ${Math.round(w.lo)} à ${Math.round(w.hi)} °C` : window.EBI_WEB ? 'Pas de météo pour le moment' : 'La météo arrive chaque soir', 3000); }
   const i = INFO[k]; if (!i) return; try { Scene3D.face(k); } catch {}
   const act = k === 'thermo' || k === 'sol' ? 'test' : k === 'chauffage' ? 'eau' : k === 'pompe' ? 'niveau' : k === 'mousse' || k === 'filtre' ? 'filtre' : k === 'lampe' || k === 'plante' ? 'set' : null;
