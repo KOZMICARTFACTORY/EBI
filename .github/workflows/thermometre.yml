@@ -21,10 +21,19 @@ jobs:
           /tmp/arduino-cli lib install WiFiManager@2.0.17 OneWire@2.3.8 DallasTemperature@3.9.0
       - name: Compilation
         run: |
+          ls ~/Arduino/libraries/WiFiManager
           /tmp/arduino-cli compile --fqbn esp32:esp32:esp32 --warnings default --output-dir /tmp/out \
-            --build-property 'compiler.cpp.extra_flags=-DWM_STRINGS_FILE="wm_strings_fr.h"' thermometre/programme
+            --build-property "compiler.cpp.extra_flags=-I$HOME/Arduino/libraries/WiFiManager -DWM_STRINGS_FILE=\"wm_strings_fr.h\"" thermometre/programme
           ls -la /tmp/out
           cp /tmp/out/programme.ino.merged.bin thermometre/ebi-thermo.bin
+      - name: Démarrage sur une carte simulée (sans Wi-Fi)
+        continue-on-error: true
+        run: |
+          sudo apt-get install -y -q libsdl2-2.0-0 libslirp0 libpixman-1-0 >/dev/null
+          curl -fsSL https://github.com/espressif/qemu/releases/download/esp-develop-9.0.0-20240606/qemu-xtensa-softmmu-esp_develop_9.0.0_20240606-x86_64-linux-gnu.tar.xz | tar xJ -C /tmp
+          cp /tmp/out/programme.ino.merged.bin /tmp/flash.bin; truncate -s 4M /tmp/flash.bin
+          timeout 40 /tmp/qemu/bin/qemu-system-xtensa -nographic -machine esp32 -drive file=/tmp/flash.bin,if=mtd,format=raw -global driver=timer.esp32.timg,property=wdt_disable,value=true > /tmp/boot.txt 2>&1 || true
+          head -c 6000 /tmp/boot.txt
       - name: Rangement
         run: |
           git config user.name 'github-actions[bot]'
