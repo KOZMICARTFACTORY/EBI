@@ -143,6 +143,9 @@ input[type=range]{width:100%;height:44px;accent-color:var(--coral);margin:0}
 .step{padding:14px;margin:3px}.step>b{display:block;font:400 26px/1.1 var(--px);margin-bottom:6px}.clock{font:400 68px/1 var(--px);text-align:center;margin:14px 0 10px;font-variant-numeric:tabular-nums}.step>.gel{display:block;width:calc(100% - 6px)}
 .todo{padding-left:22px;margin:12px 0}.todo li{margin-bottom:9px}.todo li::marker{font:400 21px var(--px)}
 textarea{width:100%;border:3px solid var(--ink);border-radius:0;background:#fff;padding:9px 11px;font:400 16px/1.4 Hind,sans-serif;color:var(--ink)}
+.cam{position:relative;aspect-ratio:3/4;max-height:47vh;margin:12px auto 8px;border:3px solid var(--ink);background:var(--ink);overflow:hidden}.cam video,.cam img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}#cg{opacity:.45;pointer-events:none}.cam i{position:absolute;inset:12%;border:2px dotted #fff9;pointer-events:none}
+.cpic{position:relative;margin:8px 3px;border:3px solid var(--ink);background:var(--ink);line-height:0}#cc{display:block;max-width:100%;max-height:50vh;margin:0 auto;touch-action:none;cursor:crosshair}#cz{position:absolute;left:8px;top:8px;width:110px;height:110px;border:3px solid #fff;border-radius:50%;pointer-events:none}#cz.r{left:auto;right:8px}#cz[hidden]{display:none}
+.duo{display:flex;margin:10px 3px;text-align:center}.duo div{flex:1}.duo i{display:block;height:70px}.duo span{display:block;padding:5px 2px;font:400 19px var(--px)}
 .film{margin:12px 3px 6px;border:3px solid var(--ink);background:var(--ink)}.film canvas{display:block;width:100%;max-height:56vh;object-fit:contain}
 #runp{position:absolute;z-index:4;left:50%;transform:translateX(-50%);top:calc(var(--st) + 128px);min-height:44px;padding:0 16px;border:0;background:var(--ink);color:#fff;font:400 22px var(--px);white-space:nowrap}#runp[hidden]{display:none}
 .foot{display:flex;gap:9px;margin-top:16px}.foot .gel{flex:1}
@@ -151,7 +154,7 @@ textarea{width:100%;border:3px solid var(--ink);border-radius:0;background:#fff;
 #toast{position:fixed;left:50%;top:calc(var(--st) + 16px);transform:translate(-50%,-180%);visibility:hidden;color:var(--ink);padding:10px 16px;font:400 22px/1.25 var(--px);transition:transform .25s steps(5),visibility .25s;z-index:20;max-width:calc(100% - 36px);width:max-content}#toast.on{visibility:visible;transform:translate(-50%,0)}
 </style>
 <dialog id="dlg" class="dots"><form method="dialog" id="dform"></form></dialog>
-<input type="file" id="f-photo" accept="image/*" hidden>
+<input type="file" id="f-photo" accept="image/*" hidden><input type="file" id="f-color" accept="image/*" hidden>
 <div id="toast" class="px" role="status"></div>
 <canvas id="wipe"></canvas>
 <script src="three.min.js"></script>

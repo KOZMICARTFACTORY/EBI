@@ -396,10 +396,8 @@ async function shrink(file) {
 }
 $('#f-photo').addEventListener('change', async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f || !assets || busy) return;
-  busy = true; panel(); let pic = null;
-  try { pic = await shrink(f); } catch { toast("Cette image ne s'ouvre pas, essaie une autre photo"); }
-  if (pic) try { const a = await assets.upload(pic); save({id: uid(), kind: 'photo', t: Date.now(), asset: a.id}); toast('Photo ajoutée'); } catch (err) { toast(err?.message || "La photo n'a pas pu être envoyée"); }
-  busy = false; panel();
+  let pic = null; try { pic = await shrink(f); } catch { toast("Cette image ne s'ouvre pas, essaie une autre photo"); }
+  if (pic) sendPhoto(pic);
 });
 $('#panel').addEventListener('input', e => { if (e.target.id === 'r-cmp') { cut = +e.target.value; e.target.parentElement.style.setProperty('--x', cut + '%'); } });
 function showPhoto(id) {
@@ -475,14 +473,14 @@ async function cloudDo(b) {
 addEventListener('ebi:motdepasse', () => cloudView('neuf'));
 let touch = false; addEventListener('pointerdown', e => { touch = e.pointerType === 'touch'; }, true); addEventListener('keydown', () => { touch = false; }, true);
 dlg.tabIndex = -1;
-const open = html => { form.innerHTML = `<button class="gel pale close" value="x">Fermer</button>${html}`; if (!dlg.open) { dispatchEvent(new Event('ebi:panneau')); dlg.showModal(); if (touch) dlg.focus({preventScroll: true}); SFX.pick(); } dlg.scrollTop = 0; };
+const open = html => { camStop(); form.innerHTML = `<button class="gel pale close" value="x">Fermer</button>${html}`; if (!dlg.open) { dispatchEvent(new Event('ebi:panneau')); dlg.showModal(); if (touch) dlg.focus({preventScroll: true}); SFX.pick(); } dlg.scrollTop = 0; };
 const toast = (m, ms = 2600) => { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toast.k); toast.k = setTimeout(() => t.classList.remove('on'), ms); };
 const when = id => `<label class="f" for="${id}"><span>Autre jour ?</span><input type="date" id="${id}" max="${iso(Date.now())}" min="${cfg.start}"></label>`;
 const stamp = id => { const v = $('#' + id)?.value; return v && v !== iso(Date.now()) ? local(v) : Date.now(); };
 const DO = {
   test() {
     draft = {}; open(`<h2>Noter un test</h2><p class="muted">Touche ce que tu lis sur ton test. Laisse vide ce que tu n'as pas mesuré.</p><button type="button" class="gel" data-do="guide1" style="margin-top:12px">Guide-moi pas à pas</button>
-    ${Object.entries(P).map(([k, p]) => `<div class="p"><div class="t"><b>${p.n}${p.s !== p.n && !p.n.includes(p.s) && k !== 'temp' ? ' ' + p.s : ''}${p.u ? ` <span class="muted">${p.u}</span>` : ''}</b><span id="vd-${k}" class="muted"></span></div><div class="pick" data-k="${k}">${p.pick.map(v => `<button type="button" class="px" data-v="${v}" aria-pressed="false">${fr(v)}</button>`).join('')}<input id="in-${k}" inputmode="decimal" placeholder="Autre" aria-label="${p.n}, autre valeur" autocomplete="off"></div></div>`).join('')}
+    ${Object.entries(P).map(([k, p]) => `<div class="p"><div class="t"><b>${p.n}${p.s !== p.n && !p.n.includes(p.s) && k !== 'temp' ? ' ' + p.s : ''}${p.u ? ` <span class="muted">${p.u}</span>` : ''}</b><span id="vd-${k}" class="muted"></span></div><div class="pick" data-k="${k}">${p.pick.map(v => `<button type="button" class="px" data-v="${v}" aria-pressed="false">${fr(v)}</button>`).join('')}<input id="in-${k}" inputmode="decimal" placeholder="Autre" aria-label="${p.n}, autre valeur" autocomplete="off"></div>${COLORK.includes(k) ? `<button type="button" class="x" data-colork="${k}" data-from="test">Lire la couleur en photo</button>` : ''}</div>`).join('')}
     ${when('d-test')}<div class="foot"><button type="button" class="gel green" id="ok-test" disabled>Enregistrer</button></div>`);
   },
   eau() {
@@ -491,7 +489,7 @@ const DO = {
     <ol style="padding-left:20px;margin:0"><li>Débranche la pompe et le chauffage : hors de l'eau, il peut casser.</li><li>Siphonne doucement, sans remuer le sol.</li><li>Prépare l'eau neuve à ${fr(cfg.heat)} °C avec l'AquaSafe.</li><li>Verse lentement, puis rebranche tout.</li></ol>
     ${when('d-eau')}<div class="foot"><button type="button" class="gel green" id="ok-eau">C'est fait</button></div>`); eauUp();
   },
-  photo() { if (dlg.open) dlg.close(); if (assets) $('#f-photo').click(); else toast('Photos indisponibles pour le moment'); },
+  photo() { if (!assets) { if (dlg.open) dlg.close(); return toast('Photos indisponibles pour le moment'); } if (busy) return; if (window.EBI_WEB && navigator.mediaDevices?.getUserMedia) return camView(); if (dlg.open) dlg.close(); $('#f-photo').click(); },
   quetes() { if (dlg.open) dlg.close(); go('carnet', () => $('#q')?.scrollIntoView()); },
   repas() {
     if (!cfg.shrimps) return open('<h2>Repas</h2><p>Pas encore de crevettes à nourrir. Pendant le cyclage, une toute petite pincée de nourriture tous les 2 ou 3 jours suffit aux bactéries.</p>');
@@ -554,7 +552,7 @@ function mark(k, v) {
 }
 form.addEventListener('submit', e => { if (e.submitter?.value !== 'x') e.preventDefault(); });
 form.addEventListener('input', e => {
-  const i = e.target.id; if (i === 'r-eau') eauUp(); if (i === 'fr') return filmView.set(+e.target.value);
+  const i = e.target.id; if (i === 'r-eau') eauUp(); if (i === 'fr') return filmView.set?.(+e.target.value); if (i === 'cr') { $('#cg').style.opacity = e.target.value / 100; return; }
   if (i === 'rv') { const s = e.target.value.trim().replace(',', '.'), v = Number(s), p = P[stepsOf(RUN)[RUN.i].k]; return runVal(s && v >= (p.min ?? 0) && v <= p.max ? v : null); }
   if (i.startsWith('in-')) { const k = i.slice(3), s = e.target.value.trim().replace(',', '.'), v = Number(s), bad = s && !(v >= (P[k].min ?? 0) && v <= P[k].max); mark(k, s && !bad ? v : null); if (bad) { $('#vd-' + k).textContent = 'Valeur à vérifier'; $('#vd-' + k).className = 'v-bad'; } }
 });
@@ -569,7 +567,11 @@ form.addEventListener('click', e => {
   if (b.id.startsWith('cl-')) return cloudDo(b);
   if (b.id === 'ok-guide') { RUN = {m: 'test', q: [...form.querySelectorAll('[data-rq][aria-pressed=true]')].map(x => x.dataset.rq), i: 0, end: null, n: 0, v: {}}; keepRun(); return runView(); }
   if (b.dataset.pb) return pbDo(b.dataset.pb);
-  if (b.dataset.film) return filmView.toggle();
+  if (b.dataset.film) return b.dataset.film === 'save' ? filmView.save?.() : filmView.toggle?.();
+  if (b.dataset.cam) return camDo(b.dataset.cam);
+  if (b.dataset.cl) return colorDo(b.dataset.cl, b.dataset.clk);
+  if (b.dataset.clv) return colorVal(+b.dataset.clv);
+  if (b.dataset.colork) return colorView(b.dataset.colork, b.dataset.from);
   if (b.dataset.trip === 'edit') { DO.vacances.edit = 1; return DO.vacances(); }
   if (b.dataset.trip === 'off') { if (b.textContent !== 'Confirmer') { b.textContent = 'Confirmer'; return; } setCfg({trip: null}); dlg.close(); return toast('Vacances annulées'); }
   if (b.dataset.trip === 'share') { const text = $('#sit').value; if (navigator.share) return void navigator.share({text}).catch(e => { if (e?.name !== 'AbortError') copyTxt(text); }); return void copyTxt(text); }
@@ -628,7 +630,7 @@ function runView() {
   open(`<h2>${title}</h2><div class="prog" role="img" aria-label="Étape ${r.i + 1} sur ${all.length}">${all.map((x, i) => `<i class="${i < r.i ? 'ok' : i === r.i ? 'now' : ''}"></i>`).join('')}</div>
   <div class="step px"><b>${s.h}</b><p>${s.p}</p>${s.t ? `<div class="clock" id="rt">${r.end ? clock(r.end - Date.now()) : clock(s.t * 6e4)}</div>${r.end ? '' : `<button type="button" class="gel green" data-run="go">Lancer ${s.t} minutes</button>`}` : ''}
   ${s.c ? `<div class="clock">${r.n || 0}</div><div class="foot" style="margin-top:0"><button type="button" class="gel pale" data-run="less" ${r.n ? '' : 'disabled'} style="flex:0 1 90px">− 1</button><button type="button" class="gel green" data-run="more">+ 1 goutte</button></div>` : ''}
-  ${s.r ? `<div class="pick">${P[s.k].pick.map(x => `<button type="button" class="px" data-rv="${x}" aria-pressed="${v === x}">${fr(x)}</button>`).join('')}<input id="rv" inputmode="decimal" placeholder="Autre" autocomplete="off" aria-label="Autre valeur" value="${v != null && !P[s.k].pick.includes(v) ? fr(v) : ''}"></div><p id="rvd" class="${v != null ? 'v-' + tone(s.k, v) : ''}" style="font-weight:600;min-height:1.4em">${v != null ? verdict(s.k, v) : ''}</p>` : ''}
+  ${s.r ? `<div class="pick">${P[s.k].pick.map(x => `<button type="button" class="px" data-rv="${x}" aria-pressed="${v === x}">${fr(x)}</button>`).join('')}<input id="rv" inputmode="decimal" placeholder="Autre" autocomplete="off" aria-label="Autre valeur" value="${v != null && !P[s.k].pick.includes(v) ? fr(v) : ''}"></div><p id="rvd" class="${v != null ? 'v-' + tone(s.k, v) : ''}" style="font-weight:600;min-height:1.4em">${v != null ? verdict(s.k, v) : ''}</p><button type="button" class="gel" data-colork="${s.k}" data-from="run" style="margin-top:4px">Lire la couleur en photo</button>` : ''}
   ${s.n ? `<label class="f" for="run-n" style="border:0"><span>Nombre de crevettes</span><input id="run-n" type="number" inputmode="numeric" min="1" max="60" value="${cfg.shrimps || 8}"></label>` : ''}</div>
   <div class="foot">${r.i ? '<button type="button" class="gel pale" data-run="prev">Avant</button>' : ''}<button type="button" class="gel ${wait ? 'pale' : 'green'}" data-run="next">${wait ? "Passer l'attente" : last ? 'Terminer' : 'Suivant'}</button></div>
   <p class="muted" style="margin-top:14px">${r.m === 'jour' ? 'Tu peux fermer et revenir : Ebi garde ta place et le minuteur.' : "D'après la notice JBL ProAquaTest. Si la tienne diffère, suis la tienne."} <button type="button" class="x" data-run="stop">Abandonner</button></p>`);
@@ -724,15 +726,138 @@ Object.assign(DO, {
   },
   film() { const s = [...shots()].reverse(); if (s.length < 2) return toast('Il faut au moins deux photos pour faire un film', 3200); filmView(s); }
 });
-/* ---------- film des photos ---------- fondu d'une photo à l'autre */
-function filmView(s) {
-  open(`<h2>Le film de ta cuve</h2><div class="film"><canvas id="fc" width="600" height="800" role="img" aria-label="Les photos de ta cuve qui défilent"></canvas></div><input type="range" id="fr" min="0" max="${s.length - 1}" step=".01" value="0" aria-label="Avancer dans le film"><div class="foot"><button type="button" class="gel green" data-film="play">Pause</button></div>`);
-  const c = $('#fc'), x = c.getContext('2d'), im = s.map(e => { const i = new Image(); i.src = blob(e); return i; }), J = t => Math.max(1, Math.round((midnight(t) - midnight(local(cfg.start))) / DAY) + 1); let pos = 0, on = true, last = performance.now();
-  const put = (i, a) => { const p = im[i]; if (!p?.complete || !p.naturalWidth) return; const k = Math.max(c.width / p.naturalWidth, c.height / p.naturalHeight), w = p.naturalWidth * k, h = p.naturalHeight * k; x.globalAlpha = a; x.drawImage(p, (c.width - w) / 2, (c.height - h) / 2, w, h); x.globalAlpha = 1; };
-  filmView.set = v => { pos = v; on = false; lab(); }; filmView.toggle = () => { on = !on; if (on && pos >= s.length - 1) pos = 0; lab(); }; const lab = () => { const b = form.querySelector('[data-film]'); if (b) b.textContent = on ? 'Pause' : 'Lecture'; };
-  const tick = now => { if (!c.isConnected || !dlg.open) return; const dt = Math.min(.1, (now - last) / 1000); last = now; if (on) { pos += dt / 1.3; if (pos >= s.length - 1) { pos = s.length - 1; on = false; lab(); } $('#fr').value = pos; }
-    const i = Math.min(s.length - 1, pos | 0), f = pos - i, a = Math.max(0, Math.min(1, (f - .45) / .55)); x.fillStyle = '#1b3a7a'; x.fillRect(0, 0, c.width, c.height); put(i, 1); if (a) put(i + 1, a); const e = s[Math.round(pos)]; x.fillStyle = '#fbf7ec'; x.fillRect(20, c.height - 74, 210, 54); x.fillStyle = '#1b3a7a'; x.font = '40px "Jersey 15"'; x.textBaseline = 'middle'; x.fillText(`Jour ${J(e.t)}`, 36, c.height - 46); requestAnimationFrame(tick); };
-  requestAnimationFrame(tick);
+/* ---------- appareil photo ---------- la dernière photo en transparence, pour cadrer toujours pareil */
+let cam = null; const camStop = () => { cam?.getTracks().forEach(t => t.stop()); cam = null; };
+async function sendPhoto(pic) {
+  if (!assets || busy) return; busy = true; panel();
+  try { const a = await assets.upload(pic); save({id: uid(), kind: 'photo', t: Date.now(), asset: a.id}); toast(shots().length > 1 ? 'Photo ajoutée au film' : 'Photo ajoutée'); SFX.save(); } catch (err) { toast(err?.message || "La photo n'a pas pu être envoyée"); }
+  busy = false; panel();
+}
+async function camView() {
+  const old = shots()[0], R = 3 / 4;
+  open(`<h2>Photo de la semaine</h2><p class="muted">${old ? 'Ta dernière photo apparaît en transparence : aligne les bords de la cuve dessus.' : "Place-toi bien en face, à hauteur de la cuve. Les prochaines photos se caleront sur celle-ci."}</p>
+  <div class="cam" id="cam"><video id="cv" playsinline muted autoplay></video>${old ? `<img id="cg" src="${blob(old)}" alt="">` : ''}<i></i></div>
+  <div class="foot" style="margin-top:0"><button type="button" class="gel green" data-cam="shot" disabled>Prendre la photo</button><button type="button" class="gel pale" data-cam="file">Choisir</button></div><p id="cm" role="status" class="muted">J'ouvre l'appareil photo…</p>
+  ${old ? '<label for="cr" class="muted">Transparence de l\'ancienne photo</label><input type="range" id="cr" min="0" max="90" value="45">' : ''}`);
+  const say = t => { const e = $('#cm'); if (e) e.textContent = t; };
+  try { const s = await navigator.mediaDevices.getUserMedia({audio: false, video: {facingMode: {ideal: 'environment'}, width: {ideal: 1920}, height: {ideal: 1440}}}), v = $('#cv'); if (!v || !dlg.open) return s.getTracks().forEach(t => t.stop()); cam = s; v.srcObject = s; await v.play().catch(() => {}); say('Lampe allumée, sans flash, toujours vers la même heure.'); form.querySelector('[data-cam=shot]').disabled = false; }
+  catch (e) { say(e?.name === 'NotAllowedError' ? "L'appareil photo est bloqué. Touche « Choisir » pour prendre ou choisir une photo." : "Je n'arrive pas à ouvrir l'appareil photo. Touche « Choisir »."); }
+}
+let taken = null;
+function camDo(a) {
+  if (a === 'file') { camStop(); dlg.close(); return $('#f-photo').click(); }
+  if (a === 'again') return camView();
+  if (a === 'keep') { const p = taken; taken = null; dlg.close(); return sendPhoto(p); }
+  const v = $('#cv'); if (!v?.videoWidth) return; const w = v.videoWidth, h = v.videoHeight, W = Math.min(w, h * .75), H = W / .75, c = document.createElement('canvas'), k = Math.min(1, 1050 / W);
+  c.width = Math.round(W * k); c.height = Math.round(H * k); c.getContext('2d').drawImage(v, (w - W) / 2, (h - H) / 2, W, H, 0, 0, c.width, c.height); SFX.pick();
+  c.toBlob(b => { if (!b) return; camStop(); taken = b; open(`<h2>Elle te plaît ?</h2><div class="cam"><img id="ck" src="${URL.createObjectURL(b)}" alt="La photo que tu viens de prendre"></div><div class="foot"><button type="button" class="gel green" data-cam="keep">Garder</button><button type="button" class="gel pale" data-cam="again">Refaire</button></div>`); }, 'image/jpeg', .86);
+}
+/* ---------- lire un test en photo ---------- la fiole et la carte sont sur la même image : même lumière, donc comparables. Rien n'est envoyé. */
+const COLORK = ['nh4', 'no2', 'no3', 'ph']; let CL = null;
+const toLab = ([r, g, b]) => { const f = v => (v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4, [R, G, B] = [f(r), f(g), f(b)], h = t => t > .008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116, x = h((.4124 * R + .3576 * G + .1805 * B) / .95047), y = h(.2126 * R + .7152 * G + .0722 * B), z = h((.0193 * R + .1192 * G + .9505 * B) / 1.08883); return [116 * y - 16, 500 * (x - y), 200 * (y - z)]; };
+const gapOf = (a, b) => { const [p, q] = [toLab(a), toLab(b)]; return Math.hypot((p[0] - q[0]) * .45, p[1] - q[1], p[2] - q[2]); }; // la clarté compte moins : un liquide est plus transparent que de l'encre
+function colorRead(tube, cases, k) {
+  if (!tube || cases.length < 2) return null; const s = cases.map(c => ({...c, d: gapOf(tube, c.c)})).sort((a, b) => a.d - b.d), [a, b] = s;
+  if (a.d > 32) return {far: 1, best: a};
+  const mid = b.v !== a.v && b.d - a.d < .2 * gapOf(a.c, b.c) && b.d < 40, v = mid ? (k === 'ph' ? a.v : Math.max(a.v, b.v)) : a.v;
+  return {v, best: mid ? [a, b].find(x => x.v === v) : a, mid: mid ? [a.v, b.v].sort((x, y) => x - y) : null, sure: a.d < 12};
+}
+function colorView(k, from) {
+  CL = {k, from, pts: [], tube: null, img: null, now: null}; const d = $('#d-test')?.value;
+  CL.keep = from === 'test' ? {v: {...draft}, d} : null;
+  open(`<h2>${P[k].n} en photo</h2><p>Je compare ta fiole aux cases de la carte.</p><ol class="todo"><li>Attends la fin du minuteur.</li><li>Pose la fiole <b>à côté de la carte</b>, sur une feuille blanche.</li><li>Place-toi près d'une fenêtre, sans flash et sans reflet.</li><li>Prends la fiole et les cases sur la même photo.</li></ol><div class="foot"><button type="button" class="gel green" data-cl="pic">Prendre la photo</button><button type="button" class="gel pale" data-cl="back">Retour</button></div><p class="muted">La photo reste sur ton téléphone.</p>`);
+}
+async function colorLoad(file) {
+  const url = URL.createObjectURL(file), im = new Image();
+  try { await new Promise((ok, no) => { im.onload = ok; im.onerror = no; im.src = url; }); } catch { URL.revokeObjectURL(url); return toast("Cette image ne s'ouvre pas, essaie une autre photo"); }
+  if (!CL) return; const q = Math.min(1, 1300 / Math.max(im.naturalWidth, im.naturalHeight)), c = document.createElement('canvas'); c.width = Math.round(im.naturalWidth * q); c.height = Math.round(im.naturalHeight * q); c.getContext('2d', {willReadFrequently: true}).drawImage(im, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+  CL = {...CL, img: c, tube: null, pts: [], now: null};
+  open(`<h2>${P[CL.k].n} en photo</h2><p id="cl-say" style="font-weight:600;min-height:3em" role="status"></p><div class="cpic"><canvas id="cc" width="${c.width}" height="${c.height}" role="img" aria-label="Ta photo : touche la fiole, puis les cases"></canvas><canvas id="cz" width="132" height="132" hidden></canvas></div><div id="cl-ui"></div>`); colorDraw(); colorUi();
+}
+const pickAt = (x, y) => {
+  const c = CL.img, r = Math.max(5, Math.round(Math.min(c.width, c.height) * .014)), X = Math.max(0, Math.min(c.width - 2 * r, Math.round(x - r))), Y = Math.max(0, Math.min(c.height - 2 * r, Math.round(y - r))), d = c.getContext('2d').getImageData(X, Y, 2 * r, 2 * r).data, ch = [[], [], []];
+  for (let j = 0; j < 2 * r; j++) for (let i = 0; i < 2 * r; i++) if ((i - r) ** 2 + (j - r) ** 2 <= r * r) for (let n = 0; n < 3; n++) ch[n].push(d[(j * 2 * r + i) * 4 + n]);
+  return ch.map(a => a.sort((p, q) => p - q)[a.length >> 1]); // valeur du milieu : un reflet ne fausse pas la couleur
+};
+function colorDraw() {
+  const c = $('#cc'); if (!c || !CL?.img) return; const x = c.getContext('2d'), R = Math.max(c.width, c.height) * .02; x.drawImage(CL.img, 0, 0);
+  const dot = (p, t, col, side) => { x.lineWidth = R * .42; x.strokeStyle = '#14285a'; x.beginPath(); x.arc(p.x, p.y, R, 0, 7); x.stroke(); x.lineWidth = R * .2; x.strokeStyle = col; x.stroke(); if (!t) return; x.font = `${R * 2.1}px "Jersey 15"`; x.textBaseline = 'middle'; x.textAlign = 'center'; const w = x.measureText(t).width + R, y = side ? p.y : p.y - R * 2.5 < R * 1.5 ? p.y + R * 2.5 : p.y - R * 2.5, far = p.x + R * 1.6 + w > c.width, cx = side ? p.x + (far ? -1 : 1) * (R * 1.6 + w / 2) : Math.max(w / 2 + 2, Math.min(c.width - w / 2 - 2, p.x)); x.fillStyle = '#14285a'; x.fillRect(cx - w / 2, y - R * 1.15, w, R * 2.3); x.fillStyle = '#fff'; x.fillText(t, cx, y); };
+  if (CL.tube) dot(CL.tube, 'fiole', '#f2674a'); CL.pts.forEach(p => dot(p, fr(p.v), '#fff', 1)); if (CL.now) dot(CL.now, '', CL.tube ? '#8fc3e6' : '#f2674a');
+}
+function colorUi() {
+  const s = $('#cl-say'), u = $('#cl-ui'); if (!s) return; const {tube, now, pts, k} = CL, css = c => `rgb(${c.join()})`, B = (a, t, c = '') => `<button type="button" class="gel ${c}" data-cl="${a}">${t}</button>`;
+  if (!tube) { const bright = now && Math.min(...now.c) > 244, dark = now && Math.max(...now.c) < 38; s.textContent = bright ? "C'est un reflet ou un blanc. Touche le liquide, un peu plus bas." : dark ? 'C\'est très sombre ici. Touche le liquide, ou refais la photo avec plus de lumière.' : now ? 'Le rond est bien dans le liquide ?' : '1. Touche le liquide dans la fiole. Glisse ton doigt pour viser.'; u.innerHTML = `<div class="foot">${now && !bright && !dark ? B('tube', "Oui, c'est la fiole", 'green') : ''}${B('pic', 'Autre photo', 'pale')}</div>`; return; }
+  if (now) { s.textContent = 'Quel chiffre est écrit sur cette case ?'; u.innerHTML = `<div class="pick">${P[k].pick.map(v => `<button type="button" class="px" data-clv="${v}">${fr(v)}</button>`).join('')}<input id="clv" inputmode="decimal" placeholder="Autre" aria-label="Autre valeur" autocomplete="off"></div><div class="foot">${B('val', 'Valider', 'green')}${B('undo', 'Pas cette case', 'pale')}</div>`; return; }
+  const r = colorRead(tube.c, pts, k); if (!r) { s.textContent = pts.length ? '3. Touche maintenant une autre case proche.' : '2. Touche la case de la carte qui ressemble le plus à ta fiole.'; u.innerHTML = `<div class="foot">${B('redo', 'Changer la fiole', 'pale')}${B('pic', 'Autre photo', 'pale')}</div>`; return; }
+  const sw = (c, t) => `<div><i style="background:${css(c)}"></i><span>${t}</span></div>`, two = r.mid ? r.mid.map(v => pts.find(p => p.v === v)) : [null, r.best], look = `<div class="duo px" role="img" aria-label="Ta fiole à côté des cases les plus proches">${two[0] ? sw(two[0].c, 'case ' + fr(two[0].v)) : ''}${sw(tube.c, 'ta fiole')}${sw(two[1].c, 'case ' + fr(two[1].v))}</div>`;
+  s.textContent = r.far ? 'Aucune de ces cases ne ressemble vraiment. Touche une autre case, ou refais la photo.' : r.mid ? `Entre ${fr(r.mid[0])} et ${fr(r.mid[1])}. ${k === 'ph' ? `Plutôt ${fr(r.v)}.` : `Regarde les deux. Si tu hésites, garde ${fr(r.v)}, par prudence.`}` : `${r.sure ? 'Ça ressemble bien à' : 'Le plus proche est'} ${fr(r.v)}${P[k].u ? ' ' + P[k].u : ''}.`;
+  u.innerHTML = look + `<p class="muted">Compare aussi avec tes yeux. Touche d'autres cases pour affiner.</p><div class="foot">${r.far ? '' : r.mid ? r.mid.map(v => B('ok', `Garder ${fr(v)}`, v === r.v ? 'green' : '').replace('>', ` data-clk="${v}">`)).join('') : B('ok', `Garder ${fr(r.v)}`, 'green')}${r.mid ? '</div><div class="foot">' : ''}${B('redo', 'Recommencer', 'pale')}</div>`; CL.r = r;
+}
+const clPoint = e => { const c = $('#cc'), b = c.getBoundingClientRect(); return {x: Math.max(0, Math.min(c.width - 1, (e.clientX - b.left) / b.width * c.width)), y: Math.max(0, Math.min(c.height - 1, (e.clientY - b.top) / b.height * c.height))}; };
+let clDown = false; const clMove = e => {
+  const p = clPoint(e); CL.now = {...p, c: pickAt(p.x, p.y)}; colorDraw(); const z = $('#cz'), g = z.getContext('2d'), c = $('#cc'), s = Math.max(c.width, c.height) * .07; z.hidden = false; z.className = e.clientX - c.getBoundingClientRect().left < 150 && e.clientY - c.getBoundingClientRect().top < 160 ? 'r' : ''; g.imageSmoothingEnabled = false; g.fillStyle = '#14285a'; g.fillRect(0, 0, 132, 132); g.drawImage(CL.img, p.x - s / 2, p.y - s / 2, s, s, 0, 0, 132, 132); g.strokeStyle = '#fff'; g.lineWidth = 3; g.beginPath(); g.arc(66, 66, 22, 0, 7); g.stroke(); };
+form.addEventListener('pointerdown', e => { if (e.target.id !== 'cc' || !CL) return; e.preventDefault(); clDown = true; try { e.target.setPointerCapture(e.pointerId); } catch {} clMove(e); });
+form.addEventListener('pointermove', e => { if (clDown && CL && e.target.id === 'cc') clMove(e); });
+for (const t of ['pointerup', 'pointercancel']) form.addEventListener(t, () => { if (!clDown) return; clDown = false; if ($('#cz')) $('#cz').hidden = true; if (CL) { SFX.blip(); colorUi(); } });
+function colorDo(a, pick) {
+  if (!CL) return; const k = CL.k;
+  if (a === 'pic') return $('#f-color').click();
+  if (a === 'tube') { CL.tube = CL.now; CL.now = null; SFX.pick(); }
+  if (a === 'undo') CL.now = null;
+  if (a === 'redo') { CL.tube = CL.now = null; CL.pts = []; }
+  if (a === 'val') { const s = $('#clv').value.trim().replace(',', '.'), v = Number(s); if (!s || !(v >= (P[k].min ?? 0) && v <= P[k].max)) return toast('Touche ou écris le chiffre de la case'); return colorVal(v); }
+  if (a === 'ok' || a === 'back') { const v = a === 'ok' ? +(pick ?? CL.r.v) : null, {from, keep} = CL; CL = null; if (from === 'run') { if (v != null && RUN) { const s = stepsOf(RUN)[RUN.i]; if (s?.k === k) { RUN.v[k] = v; keepRun(); } } return runView(); } DO.test(); for (const [q, x] of Object.entries({...keep.v, ...(v != null ? {[k]: v} : {})})) { if (x == null) continue; mark(q, x); if (!P[q].pick.includes(x)) $('#in-' + q).value = fr(x); } if (keep.d) $('#d-test').value = keep.d; $('#vd-' + k).scrollIntoView({block: 'center'}); return; }
+  colorDraw(); colorUi();
+}
+function colorVal(v) { CL.pts = CL.pts.filter(p => p.v !== v); CL.pts.push({...CL.now, v}); CL.now = null; SFX.blip(); colorDraw(); colorUi(); }
+$('#f-color').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) colorLoad(f); });
+/* ---------- film de la cuve ---------- photos recalées et lumière égalisée, bulles entre deux, à garder en vidéo */
+const FW = 600, FH = 800;
+const feel = (c) => { const w = 45, h = 60, t = document.createElement('canvas'); t.width = w; t.height = h; const g = t.getContext('2d', {willReadFrequently: true}); g.drawImage(c, 0, 0, w, h); const d = g.getImageData(0, 0, w, h).data, L = new Float32Array(w * h), E = new Float32Array(w * h); for (let i = 0; i < w * h; i++) L[i] = d[i * 4] * .3 + d[i * 4 + 1] * .59 + d[i * 4 + 2] * .11; for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { const i = y * w + x; E[i] = Math.hypot(L[i + 1] - L[i - 1], L[i + w] - L[i - w]); } return E; };
+function settle(A, B) { // décalage et taille qui superposent le mieux B sur A
+  const w = 45, h = 60, score = (dx, dy, s) => { let ab = 0, aa = 0, bb = 0, ma = 0, mb = 0, n = 0; const u = []; for (let y = 8; y < h - 8; y += 1) for (let x = 8; x < w - 8; x += 1) { const X = Math.round((x - dx - w / 2) / s + w / 2), Y = Math.round((y - dy - h / 2) / s + h / 2); if (X < 1 || Y < 1 || X > w - 2 || Y > h - 2) continue; const a = A[y * w + x], b = B[Y * w + X]; n++; ma += a; mb += b; aa += a * a; bb += b * b; ab += a * b; } return n < 500 ? -1 : (ab - ma * mb / n) / Math.sqrt(Math.max(1e-6, (aa - ma * ma / n) * (bb - mb * mb / n))); };
+  const base = score(0, 0, 1); let best = {dx: 0, dy: 0, s: 1, q: base}; for (const s of [.94, .97, 1, 1.03, 1.06]) for (let dy = -6; dy <= 6; dy++) for (let dx = -5; dx <= 5; dx++) { const q = score(dx, dy, s); if (q > best.q) best = {dx, dy, s, q}; } return best.q > .35 && best.q - base > .03 ? best : {dx: 0, dy: 0, s: 1, q: base};
+}
+async function filmFrames(list, step) {
+  const raw = []; for (let i = 0; i < list.length; i++) { const im = new Image(); im.crossOrigin = 'anonymous'; { const u = blob(list[i]); im.src = /^https/.test(u) ? u + '&film=1' : u; } try { await im.decode(); raw.push({e: list[i], im}); } catch {} step((i + 1) / list.length * .5); if (!$('#fc')) return null; }
+  const put = (im, m, Z) => { const c = document.createElement('canvas'); c.width = FW; c.height = FH; const k = Math.max(FW / im.naturalWidth, FH / im.naturalHeight) * m.s * Z, w = im.naturalWidth * k, h = im.naturalHeight * k; c.getContext('2d', {willReadFrequently: true}).drawImage(im, (FW - w) / 2 + m.dx * FW / 45 * Z, (FH - h) / 2 + m.dy * FH / 60 * Z, w, h); return c; };
+  let prev = null; for (const r of raw) { const c = put(r.im, {dx: 0, dy: 0, s: 1}, 1), E = feel(c); r.m = prev ? settle(prev, E) : {dx: 0, dy: 0, s: 1}; prev = r.m.dx || r.m.dy || r.m.s !== 1 ? feel(put(r.im, r.m, 1)) : E; await new Promise(z => setTimeout(z)); if (!$('#fc')) return null; }
+  const Z = Math.min(1.22, Math.max(1, ...raw.map(r => (1 + 2 * Math.max(Math.abs(r.m.dx) / 45, Math.abs(r.m.dy) / 60)) / r.m.s))); const out = [];
+  for (const r of raw) { const c = put(r.im, r.m, Z), g = c.getContext('2d'), d = g.getImageData(0, 0, FW, FH), m = [0, 0, 0]; for (let i = 0; i < d.data.length; i += 64) for (let n = 0; n < 3; n++) m[n] += d.data[i + n]; out.push({e: r.e, c, d, m: m.map(x => x / (d.data.length / 64))}); }
+  const goal = [0, 1, 2].map(n => out.reduce((a, o) => a + o.m[n], 0) / out.length);
+  for (const o of out) { const q = goal.map((x, n) => Math.min(1.25, Math.max(.8, x / Math.max(1, o.m[n])))); if (q.some(x => Math.abs(x - 1) > .02)) { const D = o.d.data; for (let i = 0; i < D.length; i += 4) { D[i] *= q[0]; D[i + 1] *= q[1]; D[i + 2] *= q[2]; } o.c.getContext('2d').putImageData(o.d, 0, 0); } o.d = null; step(.5 + .5 * (out.indexOf(o) + 1) / out.length); await new Promise(z => setTimeout(z)); }
+  return out;
+}
+const dayOf = t => Math.max(1, Math.round((midnight(t) - midnight(local(cfg.start))) / DAY) + 1);
+function between(a, b) { // ce qui s'est passé entre deux photos
+  const l = log.filter(e => e.t > a && e.t <= b), n = k => l.filter(e => e.kind === k).length, s = l.find(e => e.kind === 'note' && /crevettes dans la cuve/.test(e.text || '')); const first = [...tests()].pop();
+  return s ? 'Les crevettes arrivent !' : n('naissance') ? 'Des bébés !' : n('mue') ? 'Une mue trouvée' : first && l.includes(first) ? 'Premier test' : n('eau') ? (n('eau') > 1 ? `Eau changée ${n('eau')} fois` : 'Eau changée') : n('test') ? 'Eau testée' : '';
+}
+async function filmView(all) {
+  const step = Math.max(1, all.length / 40), list = all.length > 40 ? Array.from({length: 40}, (_, i) => all[Math.round(i * (all.length - 1) / 39)]) : all;
+  open(`<h2>Le film de ta cuve</h2><div class="film"><canvas id="fc" width="${FW}" height="${FH}" role="img" aria-label="Les photos de ta cuve qui défilent"></canvas></div><input type="range" id="fr" min="0" max="1" step=".001" value="0" aria-label="Avancer dans le film" disabled><p id="fm" class="muted" role="status">Je monte le film…</p><div class="foot"><button type="button" class="gel green" data-film="play" disabled>Pause</button><button type="button" class="gel pale" data-film="save" disabled>Garder la vidéo</button></div>`);
+  const c = $('#fc'), x = c.getContext('2d'), say = t => { const e = $('#fm'); if (e) e.textContent = t; }, back = () => { x.fillStyle = '#1b3a7a'; x.fillRect(0, 0, FW, FH); x.fillStyle = '#2c4f95'; for (let j = 10; j < FH; j += 20) for (let i = 10; i < FW; i += 20) x.fillRect(i, j, 3, 3); };
+  const logo = (cx, cy, w) => { const s = w / 600, all = Object.values(K.LETTERS).flat(), put = (dx, dy, g, col) => { x.fillStyle = col; x.beginPath(); for (const [X, Y, r] of all) { const px = cx + (X + dx - 468) * s, py = cy + (Y + dy - 300) * s; x.moveTo(px + (r + g) * s, py); x.arc(px, py, (r + g) * s, 0, 7); } x.fill(); }; for (const n of [3, 2, 1]) { put(n * 7, n * 19, 11, '#122a5c'); put(n * 7, n * 19, 0, '#8fc3e6'); } put(0, 0, 11, '#122a5c'); put(0, 0, 0, '#fbf7ec'); x.fillStyle = '#1b3a7a'; for (const [X, Y, r] of [[551, 336, 24], [318, 258, 18]]) { x.beginPath(); x.arc(cx + (X - 468) * s, cy + (Y - 300) * s, r * s, 0, 7); x.fill(); } };
+  const word = (t, y, z, col = '#fbf7ec') => { x.fillStyle = col; x.textAlign = 'center'; x.textBaseline = 'middle'; x.font = `${z}px "Jersey 15"`; x.fillText(t, FW / 2, y); };
+  back(); logo(300, 330, 340); const bar = f => { x.fillStyle = '#122a5c'; x.fillRect(150, 560, 300, 20); x.fillStyle = '#8fc3e6'; x.fillRect(154, 564, 292 * f, 12); }; bar(0);
+  const F = await filmFrames(list, bar).catch(() => null); if (!c.isConnected || !dlg.open) return; if (!F || F.length < 2) return say("Je n'arrive pas à charger les photos. Réessaie avec une bonne connexion.");
+  const IN = 1.5, HOLD = Math.max(.55, 1.1 - F.length * .012), TR = .7, OUT = 1.9, T = IN + F.length * (HOLD + TR) + OUT, note = F.map((f, i) => i ? between(F[i - 1].e.t, f.e.t) : ''), d1 = dayOf(F[0].e.t), d2 = dayOf(F[F.length - 1].e.t);
+  const card = end => { back(); logo(300, 300, 400); if (end) { word(`${d2 - d1 + 1} jours`, 520, 92); word(`${F.length} photos`, 590, 46, '#8fc3e6'); } else { word('Le film de la cuve', 520, 62); word(`Jour ${d1} à jour ${d2}`, 580, 44, '#8fc3e6'); } };
+  const shot = i => { if (i < 0) return card(0); if (i >= F.length) return card(1); x.drawImage(F[i].c, 0, 0); const tag = (t, X, Y, z, a, b) => { x.font = `${z}px "Jersey 15"`; x.textAlign = 'left'; x.textBaseline = 'middle'; const w = x.measureText(t).width + 32; x.fillStyle = '#122a5c'; x.fillRect(X - 4, Y - 4, w + 8, z + 22); x.fillStyle = a; x.fillRect(X, Y, w, z + 14); x.fillStyle = b; x.fillText(t, X + 16, Y + z / 2 + 8); }; if (note[i]) tag(note[i], 24, FH - 142, 30, '#f2674a', '#fff'); tag(`Jour ${dayOf(F[i].e.t)}`, 24, FH - 82, 44, '#fbf7ec', '#1b3a7a'); };
+  const N = F.length + 1, render = t => { // vue n° -1 : titre, puis les photos, puis la fin ; des bulles grossissent d'une vue à l'autre
+    const e = [IN - TR, ...F.map(() => HOLD), 99]; let i = 0, u = t; while (i < N && u >= e[i] + TR) { u -= e[i] + TR; i++; } shot(i - 1); const f = Math.min(1, (u - e[i]) / TR); if (f <= 0 || i >= N) return;
+    x.save(); x.beginPath(); const C = 30; for (let y = 0; y <= FH; y += C) for (let X = 0; X <= FW; X += C) { const r = Math.max(0, Math.min(1, f * 1.7 - (1 - y / FH) * .7)) * C * .76; if (r > .5) { const ox = (y / C & 1) * C / 2; x.moveTo(X + ox + r, y); x.arc(X + ox, y, r, 0, 7); } } x.clip(); shot(i); x.restore(); };
+  let pos = 0, on = true, last = performance.now(), rec = null, file = null; const bP = form.querySelector('[data-film=play]'), bS = form.querySelector('[data-film=save]'), lab = () => { bP.textContent = on ? 'Pause' : 'Lecture'; }; const r = $('#fr'); r.max = T; r.step = .01; r.disabled = bP.disabled = false; bS.disabled = !(window.MediaRecorder && c.captureStream); say(`${F.length} photos, recalées pour que la cuve ne bouge pas.`);
+  filmView.set = v => { if (rec) return; pos = v; on = false; lab(); }; filmView.toggle = () => { if (rec) return; on = !on; if (on && pos >= T - .05) pos = 0; lab(); };
+  filmView.save = async () => {
+    if (rec) return; if (file) { try { if (navigator.canShare?.({files: [file]})) return await navigator.share({files: [file]}); } catch (e) { if (e?.name === 'AbortError') return; } const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; a.click(); return; }
+    const mt = ['video/mp4;codecs=avc1.42E01E', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find(m => MediaRecorder.isTypeSupported(m)); const parts = [];
+    try { rec = new MediaRecorder(c.captureStream(30), {...(mt ? {mimeType: mt} : {}), videoBitsPerSecond: 6e6}); } catch { rec = null; return say("Ton téléphone ne sait pas créer la vidéo. Tu peux filmer l'écran."); }
+    rec.ondataavailable = e => e.data.size && parts.push(e.data); rec.onstop = () => { const ty = (rec?.mimeType || mt || 'video/mp4').split(';')[0]; rec = null; if (!c.isConnected || !dlg.open || filmView.cut) { filmView.cut = false; return; } file = new File(parts, `film-ebi-jour-${d2}.${/mp4/.test(ty) ? 'mp4' : 'webm'}`, {type: ty}); bS.disabled = bP.disabled = r.disabled = false; bS.textContent = 'Envoyer'; bS.classList.replace('pale', 'green'); bP.classList.replace('green', 'pale'); say('Ta vidéo est prête. Touche « Envoyer », puis « Enregistrer la vidéo ».'); SFX.save(); };
+    pos = 0; on = true; lab(); bS.disabled = bP.disabled = r.disabled = true; render(0); rec.start(500); say(`J'enregistre, ${Math.ceil(T)} secondes. Garde cette fenêtre ouverte.`);
+  };
+  const tick = now => { if (!c.isConnected || !dlg.open) { if (rec) { filmView.cut = true; try { rec.stop(); } catch {} } return; } const dt = Math.min(.1, (now - last) / 1000); last = now; if (on) { pos += dt; if (pos >= T) { pos = T; on = false; lab(); if (rec) setTimeout(() => { try { rec?.stop(); } catch {} }, 200); } r.value = pos; } render(Math.min(pos, T - .01)); requestAnimationFrame(tick); };
+  if (matchMedia('(prefers-reduced-motion:reduce)').matches) { on = false; lab(); } requestAnimationFrame(tick);
 }
 /* ---------- météo, déposée une fois par jour par la veille du soir ---------- */
 let sky = null; const WX = {clear: 'grand ciel bleu', partly: 'quelques nuages', cloudy: 'ciel couvert', fog: 'brouillard', drizzle: 'bruine', rain: 'pluie', sleet: 'neige fondue', snow: 'neige', storm: 'orage'};
@@ -869,7 +994,7 @@ document.addEventListener('click', e => {
   if (b.dataset.del) { if (armed === b.dataset.del) { armed = null; drop(b.dataset.del); toast('Effacé'); } else { armed = b.dataset.del; panel(); } return; }
   if (b.dataset.part) return info(b.dataset.part);
   if (b.dataset.photo) return showPhoto(b.dataset.photo);
-  if (b.id === 'b-photo') return $('#f-photo').click();
+  if (b.id === 'b-photo') return DO.photo();
   if (b.dataset.stamp) return showStamp(b.dataset.stamp);
   if (b.dataset.fam) return showFam(b.dataset.fam);
   if (b.dataset.crev) return DO.fiche(b.dataset.crev);
@@ -897,7 +1022,7 @@ const start = d => { if (TABS.includes(d?.tab)) tab = d.tab; setTab(tab);
 window.claude?.hot?.snapshot?.(() => ({tab, draft: dlg.open && $('#ok-test') ? draft : null}));
 if (window.claude?.hot?.ready) window.claude.hot.ready(start); else start(window.claude?.hot?.data ?? {});
 form.addEventListener('keydown', e => { if (e.key === 'Enter' && /^cl-[mp]$/.test(e.target.id)) { e.preventDefault(); $('#cl-go').click(); } if (e.key === 'Enter' && e.target.id === 'q-ask') { e.preventDefault(); ask(e.target.value); } });
-dlg.addEventListener('close', () => { SFX.back(); draw(); });
+dlg.addEventListener('close', () => { camStop(); SFX.back(); draw(); });
 addEventListener('resize', () => { panel(); insets(); });
 setInterval(() => { if (!document.hidden && !dlg.open) { const y = $('#panel').scrollTop; draw(); $('#panel').scrollTop = y; } }, 60000);
 document.fonts?.ready.then(insets);
