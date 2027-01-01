@@ -18,9 +18,15 @@ window.Scene3D = (() => {
   const speck = (cols, n = 32, px = 2) => (g, s) => {
     for (let y = 0; y < s; y += px) for (let x = 0; x < s; x += px) { g.fillStyle = cols[rnd() * cols.length | 0]; g.fillRect(x, y, px, px); }
   };
-  const glow = (stops) => (g, n) => {
-    const r = g.createRadialGradient(n / 2, n / 2, 0, n / 2, n / 2, n / 2);
-    stops.forEach(([o, c]) => r.addColorStop(o, c)); g.fillStyle = r; g.fillRect(0, 0, n, n);
+  // halos calculés directement en pixels : Safari brouille les canvas (anti-pistage) et y laissait des points turquoise
+  const glow = (n, stops) => {
+    const S4 = stops.map(([o, c]) => { const q = c[0] === '#' ? new T.Color(c).toArray().map(v => v * 255).concat(1) : c.match(/[\d.]+/g).map(Number); return [o, q]; }), d = new Uint8Array(n * n * 4);
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const r = Math.min(1, Math.hypot(x + .5 - n / 2, y + .5 - n / 2) / (n / 2)); let i = 1; while (i < S4.length - 1 && S4[i][0] < r) i++;
+      const [a, A] = S4[i - 1], [b, B] = S4[i], k = clamp((r - a) / (b - a), 0, 1);
+      for (let j = 0; j < 4; j++) d[(y * n + x) * 4 + j] = Math.round((A[j] + (B[j] - A[j]) * k) * (j === 3 ? 255 : 1));
+    }
+    const t = new T.DataTexture(d, n, n, T.RGBAFormat); t.magFilter = t.minFilter = T.LinearFilter; t.needsUpdate = true; return t;
   };
   const mat = (color, map, o = {}) => new T.MeshLambertMaterial({color, map: map || null, ...o});
   const mesh = (geo, m, x = 0, y = 0, z = 0, part) => {
@@ -54,7 +60,7 @@ window.Scene3D = (() => {
       const h = mesh(new T.SphereGeometry(r, 12, 8), mat(0xd6ffd0, far), x, y, z); h.scale.y = k; W.add(h);
     });
     // ombres rondes, arbres-boules, barrière, chemin, panneau, plateformes flottantes
-    const blobM = new T.MeshBasicMaterial({map: tex(32, glow([[0, 'rgba(8,40,20,.6)'], [.7, 'rgba(8,40,20,.42)'], [1, 'rgba(8,40,20,0)']])), transparent: true, depthWrite: false});
+    const blobM = new T.MeshBasicMaterial({map: glow(32, [[0, 'rgba(8,40,20,.6)'], [.7, 'rgba(8,40,20,.42)'], [1, 'rgba(8,40,20,0)']]), transparent: true, depthWrite: false});
     const shade = (x, z, w, d = w, y = -.5) => { const q = mesh(new T.PlaneGeometry(w, d), blobM, x, y, z); q.rotation.x = -Math.PI / 2; W.add(q); return q; }; L.shade = shade;
     shade(0, -2.5, 40, 44); L.masSh = shade(0, 0, 9, 9, -.42);
     const leaf = tex(32, speck(['#2fae2b', '#3fc936', '#27952a', '#62dd45'], 32, 4), 3, 2), wood = tex(16, (g, n) => { for (let y = 0; y < n; y++) { g.fillStyle = ['#c58a4c', '#b57a3e', '#d39a5a', '#a86e35'][(y / 2 | 0) % 4]; g.fillRect(0, y, n, 1); } }, 1, 1);
@@ -78,7 +84,7 @@ window.Scene3D = (() => {
     const cloud = v => { const k = document.createElement('canvas'); k.width = 256; k.height = 140; const g = k.getContext('2d'), top = [[[52, 88, 30], [92, 62, 38], [142, 52, 44], [190, 74, 34], [220, 94, 24]], [[44, 92, 24], [84, 70, 34], [128, 76, 30], [168, 58, 38], [212, 88, 28]], [[60, 84, 32], [110, 58, 42], [160, 70, 36], [206, 92, 24]]][v], put = (dy, col) => { g.fillStyle = col; g.beginPath(); top.forEach(([x, y, r]) => { g.moveTo(x + r, y + dy); g.arc(x, y + dy, r, 0, 7); }); g.fill(); }; put(9, '#cfe6f5'); put(0, '#ffffff'); const t = new T.CanvasTexture(k); t.generateMipmaps = false; t.minFilter = T.LinearFilter; return t; };
     L.clouds = []; L.cloudMs = [0, 1, 2].map(v => new T.SpriteMaterial({map: cloud(v), depthWrite: false, fog: false}));
     for (let i = 0; i < 9; i++) { const a = i / 9 * 6.283 + .3, s = new T.Sprite(L.cloudMs[i % 3]), k = 88 + (i * 37) % 44; s.scale.set(k, k * 140 / 256, 1); s.position.set(Math.cos(a) * 285, 52 + (i % 3) * 38, Math.sin(a) * 285); s.renderOrder = -1; W.add(s); L.clouds.push(s); }
-    const sun = new T.Sprite(new T.SpriteMaterial({map: tex(64, glow([[0, '#fff'], [.16, '#fffbe0'], [.3, 'rgba(255,246,170,.55)'], [1, 'rgba(255,255,255,0)']])), blending: T.AdditiveBlending, depthWrite: false, fog: false}));
+    const sun = new T.Sprite(new T.SpriteMaterial({map: glow(64, [[0, '#fff'], [.16, '#fffbe0'], [.3, 'rgba(255,246,170,.55)'], [1, 'rgba(255,255,255,0)']]), blending: T.AdditiveBlending, depthWrite: false, fog: false}));
     sun.scale.set(170, 170, 1); sun.position.set(120, 150, -280); W.add(sun); L.sun = sun;
     L.moon = new T.Sprite(new T.SpriteMaterial({map: tex(64, (g) => { g.fillStyle = 'rgba(200,215,255,.22)'; g.beginPath(); g.arc(32, 32, 31, 0, 7); g.fill(); g.fillStyle = '#fffbe2'; g.beginPath(); g.arc(32, 32, 20, 0, 7); g.fill(); g.fillStyle = '#e6dfc0'; [[26, 26, 4], [38, 34, 5], [28, 40, 3]].forEach(([x, y, r]) => { g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); }); }), depthWrite: false, fog: false}));
     L.moon.scale.set(64, 64, 1); L.moon.position.set(70, 112, -300); W.add(L.moon);
@@ -107,7 +113,7 @@ window.Scene3D = (() => {
     canard(g) { g.position.set(-62, -31, -70); g.scale.setScalar(5); const y = mat(0xffffff); const b = mesh(new T.SphereGeometry(2, 8, 6), y, 0, .7, 0); b.scale.set(1.3, .75, 1); g.add(b, mesh(new T.SphereGeometry(1.1, 8, 6), y, 1.7, 2.7, 0)); const k = mesh(new T.ConeGeometry(.5, 1.2, 5), mat(0xff8a1f), 3, 2.6, 0); k.rotation.z = -1.57; g.add(k); for (const s of [-1, 1]) g.add(mesh(new T.SphereGeometry(.2, 5, 4), mat(0x111122), 2.4, 3, s * .7)); g.userData.f = t => { g.position.y = -31 + Math.sin(t * 1.2) * 1.4; g.rotation.y = Math.sin(t * .2) * .6; }; },
     parasol(g) { g.position.set(20, -.6, 13); g.rotation.z = -.14; g.add(mesh(new T.CylinderGeometry(.28, .28, 13, 5), mat(0xffffff), 0, 6.5, 0)); for (let i = 0; i < 8; i++) g.add(mesh(new T.CylinderGeometry(.1, 7, 3, 2, 1, false, i * .7854, .7854), mat(i % 2 ? 0xffffff : 0x2f8dee, null, {side: T.DoubleSide}), 0, 13, 0)); const t = box(5, .25, 9, mat(0xffffff), 5, .3, 3); t.rotation.y = .3; g.add(t); },
     moulin(g) { g.position.set(23, -.6, -19); g.add(mesh(new T.CylinderGeometry(2.8, 4.2, 15, 8), mat(0xffffff), 0, 7.5, 0), mesh(new T.ConeGeometry(3.6, 4, 8), mat(0x2f8dee), 0, 17, 0), box(2, 3.6, .4, mat(0x2f8dff), 0, 1.8, 3.9)); const w = new T.Group(); w.position.set(0, 14, 3.6); for (let i = 0; i < 4; i++) { const p = new T.Group(); p.add(box(2, 8.5, .25, mat(i % 2 ? 0xcfe9ff : 0xffffff), .7, 5, 0)); p.rotation.z = i * 1.5708; w.add(p); } w.add(mesh(new T.SphereGeometry(.8, 6, 5), mat(0x1464c0), 0, 0, .3)); g.add(w); g.rotation.y = -.35; g.userData.f = t => { w.rotation.z = t * .7; }; },
-    lanternes(g) { const gm = new T.SpriteMaterial({map: tex(32, glow([[0, 'rgba(255,240,205,.75)'], [1, 'rgba(255,235,190,0)']])), blending: T.AdditiveBlending, depthWrite: false}); [[-16, 14], [16, 18], [-24, -4], [27, 3], [0, 25]].forEach(([x, z]) => { g.add(mesh(new T.CylinderGeometry(.25, .3, 6, 5), mat(0x7a4a2a), x, 2.4, z), mesh(new T.SphereGeometry(1.5, 7, 5), mat(0xfff3d6, null, {emissive: 0x8a7a50}), x, 6.4, z)); const s = new T.Sprite(gm); s.position.set(x, 6.4, z); s.scale.setScalar(12); g.add(s); }); g.userData.f = () => { gm.opacity = 1 - (L.day ?? 1) * .85; }; },
+    lanternes(g) { const gm = new T.SpriteMaterial({map: glow(32, [[0, 'rgba(255,240,205,.75)'], [1, 'rgba(255,235,190,0)']]), blending: T.AdditiveBlending, depthWrite: false}); [[-16, 14], [16, 18], [-24, -4], [27, 3], [0, 25]].forEach(([x, z]) => { g.add(mesh(new T.CylinderGeometry(.25, .3, 6, 5), mat(0x7a4a2a), x, 2.4, z), mesh(new T.SphereGeometry(1.5, 7, 5), mat(0xfff3d6, null, {emissive: 0x8a7a50}), x, 6.4, z)); const s = new T.Sprite(gm); s.position.set(x, 6.4, z); s.scale.setScalar(12); g.add(s); }); g.userData.f = () => { gm.opacity = 1 - (L.day ?? 1) * .85; }; },
     torii(g) { g.position.set(-25, -.6, 1); g.rotation.y = .75; const m = mat(0xf0564a); g.add(mesh(new T.CylinderGeometry(.7, .85, 15, 7), m, -4.5, 7.5, 0), mesh(new T.CylinderGeometry(.7, .85, 15, 7), m, 4.5, 7.5, 0), box(12, 1, 1, m, 0, 11, 0), box(15, 1.3, 1.6, m, 0, 14.6, 0), box(16.4, .7, 2, mat(0x25304a), 0, 15.6, 0), box(1.2, 2.6, .8, mat(0xffd92e), 0, 12.8, .3)); },
     cerisier(g) { g.position.set(26, -.6, -4); g.add(mesh(new T.CylinderGeometry(.8, 1.4, 9, 6), mat(0x8a5229), 0, 4.5, 0)); [[0, 12, 0, 4.6], [-3.4, 10, 1.5, 3.2], [3.4, 10.4, -1, 3.4], [.8, 10, 3.4, 3], [-.6, 14.8, -1.4, 3]].forEach(([x, y, z, q], i) => g.add(mesh(new T.IcosahedronGeometry(q, 1), mat(i % 2 ? 0xffffff : 0xffe2ee, null, {emissive: 0x282028}), x, y, z))); },
     montgolfiere(g) { g.position.set(-62, 74, -170); for (let i = 0; i < 8; i++) g.add(mesh(new T.SphereGeometry(16, 2, 9, i * .7854, .7854), mat(i % 2 ? 0xffffff : 0x2f8dee, null, {emissive: 0x101828}), 0, 0, 0)); g.add(mesh(new T.ConeGeometry(10, 12, 8, 1, true), mat(0xffffff, null, {side: T.DoubleSide}), 0, -14, 0), box(6, 5, 6, mat(0xa8713f), 0, -25, 0)); g.children[8].rotation.x = Math.PI; g.userData.f = t => { g.position.y = 74 + Math.sin(t * .4) * 5; g.rotation.y = t * .12; }; },
@@ -328,7 +334,7 @@ window.Scene3D = (() => {
     // tapis : quelques pastilles par touffe, dans le même ordre que la pousse
     P = []; N = []; C = []; D = []; const M = new T.Matrix4(), v = V(), col = new T.Color(); for (let i = 0; i < 640; i++) { L.tuft.getMatrixAt(i, M); L.tuft.getColorAt(i, col); for (let j = 0; j < 9; j++) { const a = rnd() * 6.2832, y = rnd(), h = Math.sqrt(1 - y * y); v.set(Math.cos(a) * h, y, Math.sin(a) * h); N.push(v.x, v.y, v.z); v.multiplyScalar(.7).applyMatrix4(M); P.push(v.x, v.y, v.z); C.push(col.r + .05, col.g + .1, col.b); D.push(.36, rnd()); } } L.tuftP = pts(P, N, C, D, paintM); L.tuft.parent.add(L.tuftP); L.paints.push(L.tuftP);
     // poussières de lumière qui flottent autour de la cuve
-    L.motes = []; for (let i = 0; i < 46; i++) { const o = new T.Sprite(L.moteM || (L.moteM = new T.SpriteMaterial({map: tex(32, g => { const r = g.createRadialGradient(16, 16, 0, 16, 16, 15); r.addColorStop(0, '#fff'); r.addColorStop(.35, 'rgba(255,255,255,.8)'); r.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = r; g.fillRect(0, 0, 32, 32); }), color: 0xffdca8, transparent: true, opacity: .6, depthWrite: false, blending: T.AdditiveBlending}))); o.userData = {x: rnd() * 70 - 35, y: rnd() * 50, z: rnd() * 60 - 25, v: .8 + rnd() * 1.6, e: rnd() * 9}; o.scale.setScalar(.4 + rnd() * .7); scene.add(o); L.motes.push(o); }
+    L.motes = []; for (let i = 0; i < 46; i++) { const o = new T.Sprite(L.moteM || (L.moteM = new T.SpriteMaterial({map: glow(32, [[0, '#ffffff'], [.35, 'rgba(255,255,255,.8)'], [1, 'rgba(255,255,255,0)']]), color: 0xffdca8, transparent: true, opacity: .6, depthWrite: false, blending: T.AdditiveBlending}))); o.userData = {x: rnd() * 70 - 35, y: rnd() * 50, z: rnd() * 60 - 25, v: .8 + rnd() * 1.6, e: rnd() * 9}; o.scale.setScalar(.4 + rnd() * .7); scene.add(o); L.motes.push(o); }
   }
   function paintIsland() {
     const n = L.paints.length; paint(L.world, L.plat); L.plat.forEach(p => paint(p)); let P, N, C, D;
@@ -451,7 +457,7 @@ window.Scene3D = (() => {
       scene = new T.Scene(); scene.fog = new T.Fog(0xc9f3ff, 130, 520); cam = new T.PerspectiveCamera(38, 1, 8, 1600);
       scene.add(L.hemi = new T.HemisphereLight(0xffffff, 0x9fe6c0, .78)); const d = new T.DirectionalLight(0xfff6dd, .5); d.position.set(40, 80, 50); scene.add(d); L.dir = d;
       L.sunIn = new T.PointLight(0xffffee, .45, 60); L.sunIn.position.set(0, 29, 0); scene.add(L.sunIn); L.lampL = new T.PointLight(0xffd3a0, 0, 330, 1.4); L.lampL.position.set(-92, 46, 6); scene.add(L.lampL);
-      SAL = window.Salon({T, L, S, box, mesh, mat, tex, speck, rnd, paint, pts, paintM, lit, picks, scene});
+      SAL = window.Salon({T, L, S, box, mesh, mat, tex, glow, speck, rnd, paint, pts, paintM, lit, picks, scene});
       // le rendu passe par une petite image, agrandie et lissée façon 64 bits
       L.rt = new T.WebGLRenderTarget(4, 4, {minFilter: T.LinearFilter, magFilter: T.LinearFilter, stencilBuffer: true}); L.postS = new T.Scene(); L.postC = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1);
       L.post = new T.ShaderMaterial({depthTest: false, uniforms: {t: {value: L.rt.texture}, m: {value: 0}, px: {value: new T.Vector2(1, 1)}, tm: {value: 0}},
