@@ -731,31 +731,41 @@ Object.assign(DO, {
   },
   film() { const s = [...shots()].reverse(); if (s.length < 2) return toast('Il faut au moins deux photos pour faire un film', 3200); filmView(s); }
 });
-/* ---------- appareil photo ---------- la dernière photo en transparence, pour cadrer toujours pareil */
-let cam = null; const camStop = () => { cam?.getTracks().forEach(t => t.stop()); cam = null; };
-async function sendPhoto(pic) {
+/* ---------- appareil photo ---------- toujours calé sur la même photo de référence : image en transparence, niveau, retardateur */
+let cam = null, camT = 0, tilt = null, aim = null; const camStop = () => { clearInterval(camT); camT = 0; removeEventListener('deviceorientation', tiltOn); cam?.getTracks().forEach(t => t.stop()); cam = null; };
+const refPic = () => { const s = shots(); return s.find(e => e.id === cfg.ref) || s[s.length - 1]; };
+function tiltOn(e) { // direction du haut, vue par le téléphone : stable même tenu bien droit
+  if (e.beta == null) return; const k = Math.PI / 180, b = e.beta * k, g = e.gamma * k, x = -Math.cos(b) * Math.sin(g), y = Math.sin(b), z = Math.cos(b) * Math.cos(g);
+  let r = Math.atan2(-x, y) / k; r -= Math.round(r / 90) * 90; const n = {r, p: Math.asin(Math.max(-1, Math.min(1, z))) / k}; tilt = tilt && Math.abs(n.r - tilt.r) < 45 ? {r: tilt.r + (n.r - tilt.r) * .3, p: tilt.p + (n.p - tilt.p) * .3} : n;
+  const l = $('#lv'); if (!l || !aim) return; const dr = tilt.r - aim.r, dp = tilt.p - aim.p, lim = v => Math.max(-1, Math.min(1, v / 12)) * 30, R = Math.abs(dr), D = Math.abs(dp), ok = R < 1.2 && D < 1.5;
+  l.hidden = false; l.classList.toggle('ok', ok); l.firstElementChild.style.transform = `translate(${lim(dr)}px,${lim(dp)}px)`;
+  const t = ok ? 'Parfait, ne bouge plus !' : D - 1.5 >= R - 1.2 ? (dp > 0 ? "Relève un peu l'objectif" : "Baisse un peu l'objectif") : dr > 0 ? 'Tourne un peu à gauche' : 'Tourne un peu à droite', o = $('#lt'); if (o.textContent !== t) o.textContent = t;
+}
+async function sendPhoto(pic, more = {}, ref) {
   if (!assets || busy) return; busy = true; panel();
-  try { const a = await assets.upload(pic); save({id: uid(), kind: 'photo', t: Date.now(), asset: a.id}); toast(shots().length > 1 ? 'Photo ajoutée au film' : 'Photo ajoutée'); SFX.save(); } catch (err) { toast(err?.message || "La photo n'a pas pu être envoyée"); }
+  try { const a = await assets.upload(pic); const id = uid(); if (ref) setCfg({ref: id}); save({id, kind: 'photo', t: Date.now(), asset: a.id, ...more}); toast(shots().length > 1 ? 'Photo ajoutée au film' : 'Photo ajoutée'); SFX.save(); } catch (err) { toast(err?.message || "La photo n'a pas pu être envoyée"); }
   busy = false; panel();
 }
 async function camView() {
-  const old = shots()[0], R = 3 / 4;
-  open(`<h2>Photo de la semaine</h2><p class="muted">${old ? 'Ta dernière photo apparaît en transparence : aligne les bords de la cuve dessus.' : "Place-toi bien en face, à hauteur de la cuve. Les prochaines photos se caleront sur celle-ci."}</p>
-  <div class="cam" id="cam"><video id="cv" playsinline muted autoplay></video>${old ? `<img id="cg" src="${blob(old)}" alt="">` : ''}<i></i></div>
-  <div class="foot" style="margin-top:0"><button type="button" class="gel green" data-cam="shot" disabled>Prendre la photo</button><button type="button" class="gel pale" data-cam="file">Choisir</button></div><p id="cm" role="status" class="muted">J'ouvre l'appareil photo…</p>
-  ${old ? '<label for="cr" class="muted">Transparence de l\'ancienne photo</label><input type="range" id="cr" min="0" max="90" value="45">' : ''}`);
+  const old = refPic(), DO_ = window.DeviceOrientationEvent; tilt = null; aim = old?.tilt || {r: 0, p: 0}; const may = DO_?.requestPermission ? DO_.requestPermission().catch(() => 'denied') : Promise.resolve(DO_ ? 'granted' : 'denied');
+  open(`<h2>Photo de la semaine</h2><p class="muted">${old ? `Aligne les bords de la cuve sur ta photo de référence (${nice(old.t)}).` : "Place-toi bien en face, à hauteur de la cuve. Les prochaines photos se caleront sur celle-ci."}</p>
+  <div class="cam" id="cam"><video id="cv" playsinline muted autoplay></video>${old ? `<img id="cg" src="${blob(old)}" alt="">` : ''}<i></i><div id="lv" class="nivo" hidden><b></b><span id="lt"></span></div><div id="cd" class="cptr" aria-live="assertive"></div></div>
+  <div class="foot" style="margin-top:0"><button type="button" class="gel green" data-cam="shot" disabled>Photo dans 3 s</button><button type="button" class="gel pale" data-cam="file">Choisir</button></div><p id="cm" role="status" class="muted">J'ouvre l'appareil photo…</p>
+  ${old ? '<label for="cr" class="muted">Transparence de la référence</label><input type="range" id="cr" min="0" max="90" value="45">' : ''}`);
   const say = t => { const e = $('#cm'); if (e) e.textContent = t; };
-  try { const s = await navigator.mediaDevices.getUserMedia({audio: false, video: {facingMode: {ideal: 'environment'}, width: {ideal: 1920}, height: {ideal: 1440}}}), v = $('#cv'); if (!v || !dlg.open) return s.getTracks().forEach(t => t.stop()); cam = s; v.srcObject = s; await v.play().catch(() => {}); say('Lampe allumée, sans flash, toujours vers la même heure.'); form.querySelector('[data-cam=shot]').disabled = false; }
+  try { const s = await navigator.mediaDevices.getUserMedia({audio: false, video: {facingMode: {ideal: 'environment'}, width: {ideal: 1920}, height: {ideal: 1440}}}), v = $('#cv'); if (!v || !dlg.open) return s.getTracks().forEach(t => t.stop()); cam = s; v.srcObject = s; await v.play().catch(() => {}); if (await may === 'granted' && cam === s) addEventListener('deviceorientation', tiltOn); say('Lampe allumée, sans flash, toujours vers la même heure.'); if (!$('[data-cam=shot]') || cam !== s) return; form.querySelector('[data-cam=shot]').disabled = false; }
   catch (e) { say(e?.name === 'NotAllowedError' ? "L'appareil photo est bloqué. Touche « Choisir » pour prendre ou choisir une photo." : "Je n'arrive pas à ouvrir l'appareil photo. Touche « Choisir »."); }
 }
 let taken = null;
 function camDo(a) {
   if (a === 'file') { camStop(); dlg.close(); return $('#f-photo').click(); }
   if (a === 'again') return camView();
-  if (a === 'keep') { const p = taken; taken = null; dlg.close(); return sendPhoto(p); }
-  const v = $('#cv'); if (!v?.videoWidth) return; const w = v.videoWidth, h = v.videoHeight, W = Math.min(w, h * .75), H = W / .75, c = document.createElement('canvas'), k = Math.min(1, 1050 / W);
+  if (a === 'keep') { const p = taken, ref = !!$('#c-ref')?.checked; taken = null; dlg.close(); return sendPhoto(p, p.tilt ? {tilt: p.tilt} : {}, ref); }
+  const btn = form.querySelector('[data-cam=shot]'), cd = $('#cd');
+  if (a === 'shot') { if (camT) { clearInterval(camT); camT = 0; cd.textContent = ''; btn.textContent = 'Photo dans 3 s'; return; } let n = 3; cd.textContent = n; btn.textContent = 'Annuler'; SFX.blip(); camT = setInterval(() => { if (!cam || !dlg.open) return camStop(); if (--n) { cd.textContent = n; SFX.blip(); } else { clearInterval(camT); camT = 0; cd.textContent = ''; camDo('now'); } }, 1000); return; }
+  const v = $('#cv'); if (!v?.videoWidth) return; const at = tilt && {r: Math.round(tilt.r * 10) / 10, p: Math.round(tilt.p * 10) / 10}, first = !shots().length, mate = !!window.EbiCloud?.mate; const w = v.videoWidth, h = v.videoHeight, W = Math.min(w, h * .75), H = W / .75, c = document.createElement('canvas'), k = Math.min(1, 1050 / W);
   c.width = Math.round(W * k); c.height = Math.round(H * k); c.getContext('2d').drawImage(v, (w - W) / 2, (h - H) / 2, W, H, 0, 0, c.width, c.height); SFX.pick();
-  c.toBlob(b => { if (!b) return; camStop(); taken = b; open(`<h2>Elle te plaît ?</h2><div class="cam"><img id="ck" src="${URL.createObjectURL(b)}" alt="La photo que tu viens de prendre"></div><div class="foot"><button type="button" class="gel green" data-cam="keep">Garder</button><button type="button" class="gel pale" data-cam="again">Refaire</button></div>`); }, 'image/jpeg', .86);
+  c.toBlob(b => { if (!b) return; camStop(); taken = b; b.tilt = at; open(`<h2>Elle te plaît ?</h2><div class="cam"><img id="ck" src="${URL.createObjectURL(b)}" alt="La photo que tu viens de prendre"></div>${mate ? '' : `<label class="f" for="c-ref"><span>Photo de référence<small class="muted" style="display:block">Les prochaines se caleront dessus</small></span><input type="checkbox" id="c-ref" ${first ? 'checked' : ''}></label>`}<div class="foot"><button type="button" class="gel green" data-cam="keep">Garder</button><button type="button" class="gel pale" data-cam="again">Refaire</button></div>`); }, 'image/jpeg', .86);
 }
 /* ---------- lire un test en photo ---------- la fiole et la carte sont sur la même image : même lumière, donc comparables. Rien n'est envoyé. */
 const COLORK = ['nh4', 'no2', 'no3', 'ph']; let CL = null;
