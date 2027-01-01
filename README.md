@@ -9,6 +9,8 @@ Site statique, sans étape de construction : ouvrir `index.html` depuis un serve
 - `app.js` : carnet, conseils et écrans
 - `web.js`, `sw.js` : météo ([Open-Meteo](https://open-meteo.com)), installation et mode hors connexion
 
-Les données restent dans le navigateur de l'appareil.
+- `cloud.js` : sauvegarde en ligne ([Supabase](https://supabase.com), bibliothèque `supabase-js` 2.121.0, licence MIT)
+
+Sans compte, les données restent dans le navigateur. Avec un compte, chacun ne peut lire que les siennes : `supabase/` contient les règles de la base.
 
 Polices : Jersey 15, Dela Gothic One et Hind (licence SIL OFL, voir `fonts/`).
