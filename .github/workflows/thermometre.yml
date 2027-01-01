@@ -25,6 +25,11 @@ jobs:
           /tmp/arduino-cli compile --fqbn esp32:esp32:esp32 --warnings default --output-dir /tmp/out thermometre/programme
           ls -la /tmp/out
           cp /tmp/out/programme.ino.merged.bin thermometre/ebi-thermo.bin
+      - name: Les mêmes certificats et le même envoi, avec un faux code
+        run: |
+          sed -n '/BEGIN/,/END/p' thermometre/programme/racines.h > /tmp/racines.pem
+          R=$(curl -sS --cacert /tmp/racines.pem --capath /dev/null -H 'Content-Type: application/json' -H "apikey: $(grep -o 'sb_publishable_[A-Za-z0-9_-]*' thermometre/programme/programme.ino)" -d '{"p_key":"AAAAAAAAAAAA","p_c":24.06}' https://uvocjuqxsgweucitnomg.supabase.co/rest/v1/rpc/probe_push)
+          echo "[essai] reponse : $R"; test "$R" = false
       - name: Démarrage sur une carte simulée (sans Wi-Fi)
         continue-on-error: true
         run: |

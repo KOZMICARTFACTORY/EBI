@@ -10,6 +10,7 @@
 #include <OneWire.h>
 #include <DallasTemperature.h>
 #include <esp_task_wdt.h>
+#include "racines.h"
 
 const char *VERSION = "1.0.0";
 const char *ADRESSE = "https://uvocjuqxsgweucitnomg.supabase.co/rest/v1/rpc/probe_push";
@@ -47,7 +48,7 @@ float mesure() {
 
 // 1 : reçu, 0 : pas de réseau, -1 : code refusé
 int envoie(float t) {
-  NetworkClientSecure tls; tls.setDefaultCACertBundle(); tls.setHandshakeTimeout(15);
+  NetworkClientSecure tls; tls.setCACert(RACINES); tls.setHandshakeTimeout(15);
   HTTPClient web; web.setConnectTimeout(10000); web.setTimeout(10000);
   if (!web.begin(tls, ADRESSE)) return 0;
   web.addHeader("Content-Type", "application/json");
