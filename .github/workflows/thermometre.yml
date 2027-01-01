@@ -1,0 +1,33 @@
+# Compile le programme de la carte et le range à côté de la page d'installation
+name: Programme du thermomètre
+on:
+  push:
+    paths: ['thermometre/programme/**', '.github/workflows/thermometre.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Outils
+        run: |
+          curl -fsSL https://github.com/arduino/arduino-cli/releases/download/v1.2.2/arduino-cli_1.2.2_Linux_64bit.tar.gz | tar xz -C /tmp arduino-cli
+          U=https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          /tmp/arduino-cli core update-index --additional-urls $U
+          /tmp/arduino-cli core install esp32:esp32@3.2.0 --additional-urls $U
+          /tmp/arduino-cli lib install WiFiManager@2.0.17 OneWire@2.3.8 DallasTemperature@3.9.0
+      - name: Compilation
+        run: |
+          /tmp/arduino-cli compile --fqbn esp32:esp32:esp32 --warnings default --output-dir /tmp/out \
+            --build-property 'compiler.cpp.extra_flags=-DWM_STRINGS_FILE="wm_strings_fr.h"' thermometre/programme
+          ls -la /tmp/out
+          cp /tmp/out/programme.ino.merged.bin thermometre/ebi-thermo.bin
+      - name: Rangement
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add thermometre/ebi-thermo.bin
+          git diff --cached --quiet || { git commit -m 'Programme du thermomètre compilé'; git pull --rebase; git push; }
